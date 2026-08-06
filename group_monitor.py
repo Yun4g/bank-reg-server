@@ -1,0 +1,767 @@
+"""
+Group Central Bank Monitor — Access Bank Subsidiaries
+=====================================================
+One config-driven monitor covering the central banks of Access Bank's
+subsidiary countries. Adding a new country means adding a REGULATORS entry,
+not writing a new script.
+
+Recipients: Internal Audit (Group Office) distribution list.
+
+Design notes
+------------
+Every lesson from the Nigerian monitors is baked in from the start:
+
+  * Age filter runs on EVERY run, not only the first (the NAICOM lesson: a
+    source can present old material as new, and a first-run-only filter
+    gives no ongoing cover).
+  * Bulk safeguard: an unusually large batch in one run is treated as a
+    re-listing event and routed to review rather than to the group.
+  * Deterministic pre-check before any AI call (the PenCom lesson: never let
+    the AI second-guess an explicitly labelled regulatory instrument).
+  * Noise filter: some central banks publish high-volume routine items
+    (Bank of Ghana posts daily gold coin pricing). These are dropped by
+    keyword before any AI cost is incurred.
+  * Fail-safe defaults: if the AI is unreachable, items are kept, not lost.
+  * Non-English sources are summarised in English; the link always points at
+    the original document in its source language.
+
+Environment variables
+---------------------
+    ANTHROPIC_API_KEY        Claude API key
+    POWER_AUTOMATE_URL       Shared Power Automate flow URL
+    GROUP_RECIPIENTS         Group Internal Audit distribution list
+    GROUP_REVIEW_RECIPIENTS  Reviewer address for held batches (falls back
+                             to GROUP_RECIPIENTS if unset)
+    TEST_MODE                "true" limits processing during testing
+    REGULATOR                Which regulator to run, e.g. "ghana"
+
+Usage
+-----
+    REGULATOR=ghana python group_monitor.py
+"""
+
+import os
+import io
+import re
+import json
+import html
+import logging
+import requests
+from datetime import datetime
+from email.utils import parsedate_to_datetime
+from urllib.parse import urlparse, urljoin
+
+try:
+    from pypdf import PdfReader
+except ImportError:
+    from PyPDF2 import PdfReader
+
+
+# ─────────────────────────────────────────────
+#  REGULATOR CONFIGURATION
+#  Add a new country by adding an entry here.
+# ─────────────────────────────────────────────
+
+REGULATORS = {
+    "ghana": {
+        "country":      "Ghana",
+        "subsidiary":   "Access Bank Ghana Plc",
+        "regulator":    "Bank of Ghana",
+        "short_name":   "BoG",
+        "base_url":     "https://www.bog.gov.gh",
+        # Ordered list of sources to try. First one that yields items wins.
+        "feeds": [
+            "https://www.bog.gov.gh/notice/feed/",
+            "https://www.bog.gov.gh/feed/",
+        ],
+        # Fallback if no feed responds: scrape the notices listing.
+        "listing_page": "https://www.bog.gov.gh/notice/",
+        "listing_link_pattern": r'href=["\'](https?://www\.bog\.gov\.gh/notice/[^"\']+)["\']',
+        "language":     "English",
+        "state_file":   "seen_ghana.json",
+        # Routine, high-volume publications that are NOT regulatory circulars.
+        # Bank of Ghana posts gold coin pricing almost daily.
+        # IMPORTANT: keep these phrases specific. A bare word like "pricing"
+        # would also match "Prohibition of Pricing ... in Foreign Currency",
+        # which is a genuine directive. Noise keywords must never be broad
+        # enough to swallow a real instrument.
+        "noise_keywords": [
+            "gold coin", "gold-coin",
+            "treasury bill", "t-bill auction", "bills results",
+            "auction result", "auction results",
+            "exchange rate", "interbank rate", "daily interbank",
+            "weekly bulletin", "daily rate",
+        ],
+        # If the title contains any of these, it is ALWAYS relevant. No AI call.
+        "instrument_keywords": [
+            "notice", "directive", "guideline", "circular", "regulation",
+            "framework", "licence", "license", "revocation", "prohibition",
+            "capital requirement", "aml", "cft", "supervis",
+        ],
+    },
+    # Future countries slot in here, e.g.:
+    # "kenya": { ... },
+    # "south_africa": { ... },
+}
+
+
+# ─────────────────────────────────────────────
+#  GENERAL CONFIGURATION
+# ─────────────────────────────────────────────
+
+CONFIG = {
+    "anthropic_api_key":  os.environ.get("ANTHROPIC_API_KEY", ""),
+    "power_automate_url": os.environ.get("POWER_AUTOMATE_URL", ""),
+    "recipients":         os.environ.get("GROUP_RECIPIENTS", ""),
+    "review_recipients":  os.environ.get("GROUP_REVIEW_RECIPIENTS",
+                                         os.environ.get("GROUP_RECIPIENTS", "")),
+    "test_mode":          os.environ.get("TEST_MODE", "false").lower() == "true",
+    "claude_model":       "claude-haiku-4-5",
+    "days_lookback":      90,
+    "max_pdf_chars":      20000,
+    "bulk_threshold":     5,
+    "log_file":           "group_monitor.log",
+
+    # Brand colours, consistent with the Nigerian monitors
+    "primary_color": "#003E7E",
+    "primary_light": "#dbeafe",
+    "footer_bg":     "#1e3a5f",
+    "footer_text":   "#cfd8e3",
+}
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    handlers=[
+        logging.FileHandler(CONFIG["log_file"], encoding="utf-8"),
+        logging.StreamHandler(),
+    ],
+)
+log = logging.getLogger(__name__)
+
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+}
+
+RSS_HEADERS = {**HEADERS, "Accept": "application/rss+xml, application/xml, text/xml, */*"}
+
+FONT = "Arial, sans-serif"
+
+
+# ─────────────────────────────────────────────
+#  STATE
+# ─────────────────────────────────────────────
+
+def load_seen(state_file: str) -> set:
+    if os.path.exists(state_file):
+        with open(state_file, "r", encoding="utf-8") as f:
+            return set(json.load(f))
+    return set()
+
+
+def save_seen(state_file: str, seen: set):
+    with open(state_file, "w", encoding="utf-8") as f:
+        json.dump(sorted(seen), f, indent=2)
+
+
+# ─────────────────────────────────────────────
+#  HELPERS
+# ─────────────────────────────────────────────
+
+def clean_html(text: str) -> str:
+    if not text:
+        return ""
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = html.unescape(text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def parse_rss_date(date_str: str):
+    if not date_str:
+        return None
+    try:
+        return parsedate_to_datetime(date_str.strip()).replace(tzinfo=None)
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def is_pdf_url(url: str) -> bool:
+    if not url:
+        return False
+    return urlparse(url).path.lower().endswith(".pdf")
+
+
+def _extract_tag(block: str, tag: str) -> str:
+    m = re.search(rf"<{tag}\b[^>]*>\s*<!\[CDATA\[(.*?)\]\]>\s*</{tag}>", block, re.S | re.I)
+    if m:
+        return m.group(1).strip()
+    m = re.search(rf"<{tag}\b[^>]*>(.*?)</{tag}>", block, re.S | re.I)
+    return m.group(1).strip() if m else ""
+
+
+# ─────────────────────────────────────────────
+#  FETCHING
+# ─────────────────────────────────────────────
+
+def fetch_from_feed(url: str) -> list[dict]:
+    """Try one RSS feed. Returns [] on any failure so the caller can fall back."""
+    try:
+        log.info(f"  Trying feed: {url}")
+        resp = requests.get(url, headers=RSS_HEADERS, timeout=30)
+        if resp.status_code != 200:
+            log.info(f"    HTTP {resp.status_code}, skipping")
+            return []
+        if "<rss" not in resp.text.lower() and "<feed" not in resp.text.lower():
+            log.info("    Not an RSS feed, skipping")
+            return []
+    except requests.RequestException as e:
+        # SSL and connection errors land here. Logged plainly, then we fall back.
+        log.info(f"    {type(e).__name__}: {str(e)[:120]}")
+        return []
+
+    blocks = re.findall(r"<item\b[^>]*>(.*?)</item>", resp.text, re.S | re.I)
+    items = []
+    for b in blocks:
+        title = html.unescape(_extract_tag(b, "title"))
+        link = html.unescape(_extract_tag(b, "link"))
+        if not title or not link:
+            continue
+        pub = _extract_tag(b, "pubDate")
+        date = parse_rss_date(pub)
+        cats = re.findall(r"<category[^>]*>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?</category>", b, re.S | re.I)
+        items.append({
+            "id":         link.strip().rstrip("/"),
+            "title":      re.sub(r"\s+", " ", title).strip(),
+            "link":       link.strip(),
+            "date":       date,
+            "date_str":   date.strftime("%d/%m/%Y") if date else "",
+            "categories": [c.strip() for c in cats if c.strip()],
+        })
+    log.info(f"    Feed yielded {len(items)} items")
+    return items
+
+
+def fetch_from_listing(reg: dict) -> list[dict]:
+    """Fallback: scrape the notices listing page."""
+    url = reg.get("listing_page")
+    if not url:
+        return []
+    try:
+        log.info(f"  Trying listing page: {url}")
+        resp = requests.get(url, headers=HEADERS, timeout=30)
+        if resp.status_code != 200:
+            log.info(f"    HTTP {resp.status_code}")
+            return []
+    except requests.RequestException as e:
+        log.info(f"    {type(e).__name__}: {str(e)[:120]}")
+        return []
+
+    page = resp.text
+    links = re.findall(reg["listing_link_pattern"], page)
+    links = [l for l in dict.fromkeys(links) if not l.rstrip("/").endswith("/notice")]
+
+    items = []
+    for link in links:
+        slug = link.rstrip("/").split("/")[-1]
+        title = slug.replace("-", " ").strip().title()
+        items.append({
+            "id":         link.strip().rstrip("/"),
+            "title":      title,
+            "link":       link.strip(),
+            "date":       None,          # listing dates are unreliable to attribute
+            "date_str":   "",
+            "categories": [],
+        })
+    log.info(f"    Listing yielded {len(items)} items")
+    return items
+
+
+def fetch_items(reg: dict) -> list[dict]:
+    """Try each configured feed in order, then fall back to the listing page."""
+    for feed_url in reg.get("feeds", []):
+        items = fetch_from_feed(feed_url)
+        if items:
+            return items
+    log.info("  No feed worked, falling back to listing page")
+    return fetch_from_listing(reg)
+
+
+# ─────────────────────────────────────────────
+#  FILTERING
+# ─────────────────────────────────────────────
+
+def is_noise(title: str, reg: dict) -> bool:
+    t = title.lower()
+    return any(k in t for k in reg.get("noise_keywords", []))
+
+
+def is_obvious_instrument(title: str, reg: dict) -> bool:
+    """Deterministic pre-check: an explicitly labelled instrument is always kept."""
+    t = title.lower()
+    return any(k in t for k in reg.get("instrument_keywords", []))
+
+
+def classify_item(item: dict, reg: dict) -> bool:
+    """Deterministic rules first, AI only for genuinely ambiguous items.
+
+    Order matters. The instrument check runs BEFORE the noise check, so that
+    an explicitly labelled directive, notice, or guideline can never be
+    silently discarded by a broad noise keyword. Silently dropping a real
+    instrument is the worst failure mode for a compliance tool, so the
+    instrument label always wins.
+    """
+    if is_obvious_instrument(item["title"], reg):
+        log.info(f"  RELEVANT (explicit instrument, deterministic): {item['title'][:60]}")
+        return True
+
+    if is_noise(item["title"], reg):
+        log.info(f"  SKIP (routine publication): {item['title'][:65]}")
+        return False
+
+    prompt = f"""You are a banking compliance analyst at the group office of a Nigerian bank with subsidiaries across Africa. The {reg['regulator']} ({reg['country']}) has published this item. Decide whether it is RELEVANT for the Group Internal Audit team monitoring {reg['subsidiary']}.
+
+ITEM TITLE: {item['title']}
+CATEGORIES: {', '.join(item['categories']) if item['categories'] else 'none'}
+
+RELEVANT: directives, circulars, notices, guidelines, frameworks, regulations, licensing or revocation actions, capital or prudential requirements, AML/CFT matters, supervisory or enforcement actions, anything imposing an obligation on banks.
+
+NOT RELEVANT: routine market data (exchange rates, treasury bill results, gold coin pricing), ceremonial news, appointments, conferences, speeches, staff matters.
+
+When in doubt, answer true. Missing a real directive is far worse than an extra notification.
+
+Respond with ONLY this JSON, no other text:
+{{"is_relevant": true or false, "reason": "one short sentence"}}"""
+
+    try:
+        resp = requests.post(
+            "https://api.anthropic.com/v1/messages",
+            headers={
+                "x-api-key": CONFIG["anthropic_api_key"],
+                "anthropic-version": "2023-06-01",
+                "content-type": "application/json",
+            },
+            json={
+                "model": CONFIG["claude_model"],
+                "max_tokens": 200,
+                "messages": [{"role": "user", "content": prompt}],
+            },
+            timeout=30,
+        )
+        resp.raise_for_status()
+        text = resp.json()["content"][0]["text"].strip()
+        if text.startswith("```"):
+            text = text.split("```")[1]
+            if text.startswith("json"):
+                text = text[4:]
+            text = text.strip()
+        result = json.loads(text)
+        keep = bool(result.get("is_relevant", True))
+        log.info(f"  {'RELEVANT' if keep else 'SKIP'}: {result.get('reason','')[:90]}")
+        return keep
+    except Exception as e:
+        log.error(f"  Classification failed: {e}. Defaulting to relevant (safer).")
+        return True
+
+
+# ─────────────────────────────────────────────
+#  CONTENT + ANALYSIS
+# ─────────────────────────────────────────────
+
+def find_pdf_in_page(page_html: str, base_url: str) -> str:
+    pdfs = re.findall(r'href=["\']([^"\']*wp-content/uploads/[^"\']*\.pdf[^"\']*)["\']',
+                      page_html, re.I)
+    if not pdfs:
+        pdfs = re.findall(r'href=["\']([^"\']+\.pdf[^"\']*)["\']', page_html, re.I)
+    return urljoin(base_url, pdfs[0]) if pdfs else ""
+
+
+def get_content(item: dict, reg: dict) -> dict:
+    result = {"text": "", "source": "none"}
+
+    def extract_pdf(url):
+        try:
+            log.info(f"  Downloading PDF: ...{url[-55:]}")
+            r = requests.get(url, headers=HEADERS, timeout=60)
+            r.raise_for_status()
+            if not r.content.startswith(b"%PDF"):
+                return ""
+            reader = PdfReader(io.BytesIO(r.content))
+            txt = "\n".join((p.extract_text() or "") for p in reader.pages).strip()
+            if len(txt) < 150:
+                log.info("  PDF appears scanned (little extractable text)")
+                return ""
+            return txt[:CONFIG["max_pdf_chars"]]
+        except Exception as e:
+            log.error(f"  PDF failed: {str(e)[:110]}")
+            return ""
+
+    if is_pdf_url(item["link"]):
+        txt = extract_pdf(item["link"])
+        if txt:
+            return {"text": txt, "source": "pdf"}
+        return result
+
+    try:
+        log.info(f"  Fetching page: {item['link'][:70]}")
+        r = requests.get(item["link"], headers=HEADERS, timeout=30)
+        r.raise_for_status()
+        page = r.text
+    except requests.RequestException as e:
+        log.error(f"  Page fetch failed: {str(e)[:110]}")
+        return result
+
+    pdf_url = find_pdf_in_page(page, reg["base_url"])
+    if pdf_url:
+        txt = extract_pdf(pdf_url)
+        if txt:
+            return {"text": txt, "source": "pdf"}
+
+    body = re.sub(r"<(script|style|nav|header|footer)[^>]*>.*?</\1>", " ", page, flags=re.S | re.I)
+    text = clean_html(body)[:6000]
+    if len(text) > 200:
+        return {"text": text, "source": "page"}
+    return result
+
+
+def analyse(item: dict, content: dict, reg: dict) -> dict:
+    if content["source"] == "none" or not content["text"]:
+        body = f"Title: {item['title']}\n\nFull content could not be retrieved automatically."
+        note = "title only"
+    else:
+        body = content["text"]
+        note = content["source"]
+
+    log.info(f"  Analysing ({note}, {len(body)} chars)")
+
+    lang_note = ""
+    if reg.get("language", "English") != "English":
+        lang_note = (f"\nThe source document is in {reg['language']}. "
+                     "Write your entire response in English. Do not translate the document title.")
+
+    prompt = f"""You are a banking compliance analyst at the group office of a Nigerian bank. The {reg['regulator']} ({reg['country']}) has published this item. Produce a professional briefing for the Group Internal Audit team, who oversee {reg['subsidiary']}.
+
+ITEM TITLE: {item['title']}
+DATE: {item['date_str'] or 'not stated'}
+
+CONTENT:
+{body}
+{lang_note}
+
+Produce JSON with these fields:
+
+1. "summary" — 2 to 3 sentences explaining what this addresses and what it requires.
+
+2. "learning_points" — 3 to 5 bullets on practical implications, requirements, deadlines, or what the group and subsidiary teams should know.
+
+3. "call_to_action" — specific actions if the item requires any, otherwise an empty list [].
+
+WRITING RULES (strict):
+- Do NOT use em dashes. Use commas, periods, semicolons, or parentheses.
+- Do NOT use phrases like "Based on the title" or "This appears to be".
+- Do NOT use emojis.
+- Plain professional English.
+- Be specific with actual deadlines, amounts, and obligations present in the source.
+- Do not fabricate specifics. If content was unavailable, say the document should be reviewed directly.
+- Where useful, note the implication for the subsidiary specifically.
+
+Respond with ONLY this JSON, no code fences:
+{{"summary": "...", "learning_points": ["...", "...", "..."], "call_to_action": ["..."]}}"""
+
+    try:
+        resp = requests.post(
+            "https://api.anthropic.com/v1/messages",
+            headers={
+                "x-api-key": CONFIG["anthropic_api_key"],
+                "anthropic-version": "2023-06-01",
+                "content-type": "application/json",
+            },
+            json={
+                "model": CONFIG["claude_model"],
+                "max_tokens": 1500,
+                "messages": [{"role": "user", "content": prompt}],
+            },
+            timeout=90,
+        )
+        resp.raise_for_status()
+        text = resp.json()["content"][0]["text"].strip()
+        if text.startswith("```"):
+            text = text.split("```")[1]
+            if text.startswith("json"):
+                text = text[4:]
+            text = text.strip()
+        data = json.loads(text)
+        data.setdefault("summary", "")
+        data.setdefault("learning_points", [])
+        data.setdefault("call_to_action", [])
+        log.info(f"  Analysis complete: {len(data['learning_points'])} points, "
+                 f"{len(data['call_to_action'])} actions")
+        return data
+    except Exception as e:
+        log.error(f"  Analysis failed: {e}")
+        return {
+            "summary": f"A new publication has been issued by the {reg['regulator']}. "
+                       "Please access the full document via the link below for complete details.",
+            "learning_points": ["Review the full document at the link below"],
+            "call_to_action": [],
+        }
+
+
+# ─────────────────────────────────────────────
+#  EMAIL
+# ─────────────────────────────────────────────
+
+def build_block(item: dict, reg: dict) -> str:
+    primary = CONFIG["primary_color"]
+    ai = item["ai"]
+
+    date_line = f"Date: {item['date_str']}" if item["date_str"] else \
+                "Publication date not confirmed, recently published on the regulator's portal"
+
+    learning = "".join(
+        f'<li style="margin:6px 0; color:#374151; font-family:{FONT}; font-size:12pt; '
+        f'line-height:1.6; text-align:justify;">{p}</li>'
+        for p in ai.get("learning_points", [])
+    )
+
+    cta = ""
+    if ai.get("call_to_action"):
+        actions = "".join(
+            f'<li style="margin:6px 0; color:#374151; font-family:{FONT}; font-size:12pt; '
+            f'line-height:1.6; text-align:justify;">{a}</li>'
+            for a in ai["call_to_action"]
+        )
+        cta = f"""
+        <div style="background:#fee2e2; border-left:4px solid #b91c1c;
+                    padding:14px 16px; margin:14px 0; border-radius:4px;">
+            <p style="margin:0 0 8px 0; font-family:{FONT}; font-weight:bold;
+                      color:#b91c1c; font-size:11pt;">CALL FOR ACTION</p>
+            <ul style="margin:0; padding-left:20px;">{actions}</ul>
+        </div>"""
+
+    return f"""
+    <div style="margin:0 0 24px 0; padding:20px; background:#fff;
+                border:1px solid #e5e7eb; border-radius:10px; font-family:{FONT};">
+        <h3 style="margin:0 0 6px 0; color:#0f172a; font-family:{FONT};
+                   font-size:14pt; line-height:1.4; font-weight:bold;">{item['title']}</h3>
+        <p style="margin:0 0 14px 0; color:#6b7280; font-family:{FONT}; font-size:11pt;">
+            {date_line}
+        </p>
+
+        <div style="background:#f1f5f9; border-left:4px solid {primary};
+                    padding:14px 16px; margin:14px 0; border-radius:4px;">
+            <p style="margin:0 0 6px 0; font-family:{FONT}; font-weight:bold;
+                      color:{primary}; font-size:11pt;">SUMMARY</p>
+            <p style="margin:0; color:#374151; font-family:{FONT}; font-size:12pt;
+                      line-height:1.6; text-align:justify;">{ai.get('summary','')}</p>
+        </div>
+
+        <div style="background:#fef3c7; border-left:4px solid #ca8a04;
+                    padding:14px 16px; margin:14px 0; border-radius:4px;">
+            <p style="margin:0 0 8px 0; font-family:{FONT}; font-weight:bold;
+                      color:#92400e; font-size:11pt;">KEY LEARNING POINTS</p>
+            <ul style="margin:0; padding-left:20px;">{learning}</ul>
+        </div>
+
+        {cta}
+
+        <p style="margin:14px 0 0 0; font-family:{FONT};">
+            <a href="{item['link']}" style="color:{primary}; font-family:{FONT};
+               font-weight:bold; font-size:12pt; text-decoration:none;">
+               View full document on {urlparse(reg['base_url']).netloc}
+            </a>
+        </p>
+    </div>"""
+
+
+def build_email(items: list[dict], reg: dict) -> str:
+    today = datetime.now().strftime("%d %B %Y")
+    primary = CONFIG["primary_color"]
+    blocks = "".join(build_block(i, reg) for i in items)
+    count = len(items)
+    intro = "a newly published item" if count == 1 else f"{count} newly published items"
+
+    return f"""
+    <html><body style="font-family:{FONT}; background:#f3f4f6; padding:0; margin:0;">
+      <div style="width:100%; margin:0;">
+
+        <div style="background:{primary}; padding:24px 28px;
+                    border-radius:10px 10px 0 0; text-align:center;">
+            <h2 style="margin:0; color:#fff; font-family:{FONT};
+                       font-size:18pt; font-weight:bold;">
+                {reg['regulator']} Regulatory Notification
+            </h2>
+            <p style="margin:8px 0 0 0; color:{CONFIG['primary_light']};
+                      font-family:{FONT}; font-size:11pt;">
+                {reg['country']} | {reg['subsidiary']} | {today}
+            </p>
+        </div>
+
+        <div style="background:#fff; padding:24px 28px;
+                    border-left:1px solid #e5e7eb; border-right:1px solid #e5e7eb;">
+            <p style="margin:0; color:#0f172a; font-family:{FONT};
+                      font-size:12pt; line-height:1.6; text-align:justify;">
+                Dear Team,<br><br>
+                This is a regulatory update from the {reg['regulator']} ({reg['country']}),
+                the primary regulator of {reg['subsidiary']}, regarding {intro}. Details are below.
+            </p>
+        </div>
+
+        <div style="background:#f9fafb; padding:14px 28px;
+                    border-left:1px solid #e5e7eb; border-right:1px solid #e5e7eb;">
+            {blocks}
+        </div>
+
+        <div style="background:#fff; padding:24px 28px;
+                    border-left:1px solid #e5e7eb; border-right:1px solid #e5e7eb;">
+            <p style="margin:0; color:#0f172a; font-family:{FONT};
+                      font-size:12pt; line-height:1.6;">Best regards.</p>
+        </div>
+
+        <div style="background:{CONFIG['footer_bg']}; padding:20px 28px;
+                    border-radius:0 0 10px 10px; color:{CONFIG['footer_text']};
+                    font-family:{FONT}; font-size:11pt; text-align:center; line-height:1.6;">
+            Note:  This is an automated notification from the Internal Audit Regulatory Circular Monitoring System.
+        </div>
+
+      </div>
+    </body></html>
+    """
+
+
+def send(items: list[dict], reg: dict, review_mode: bool = False):
+    if len(items) == 1:
+        title = items[0]["title"]
+        subject = f"New {reg['short_name']} ({reg['country']}) Update: " + \
+                  (title if len(title) <= 75 else title[:72] + "...")
+    else:
+        subject = f"New {reg['short_name']} ({reg['country']}) Updates: {len(items)} New Items"
+
+    body = build_email(items, reg)
+
+    if review_mode:
+        subject = f"[REVIEW REQUIRED] {subject}"
+        body = (
+            '<div style="background:#b45309; color:#ffffff; padding:14px 18px; '
+            f'font-family:{FONT}; font-size:12pt; line-height:1.6; text-align:justify;">'
+            'REVIEW REQUIRED: An unusually large batch was detected in a single run, which '
+            'normally indicates a re-listing on the regulator portal rather than genuine new '
+            'publications. These items have NOT been sent to the group distribution list. '
+            'Please review and forward only those that are genuinely new and relevant.'
+            '</div>'
+        ) + body
+
+    payload = {
+        "subject": subject,
+        "body_html": body,
+        "recipients": CONFIG["review_recipients"] if review_mode else CONFIG["recipients"],
+    }
+
+    log.info(f"Sending to Power Automate ({'REVIEW' if review_mode else 'group'})...")
+    resp = requests.post(CONFIG["power_automate_url"], json=payload, timeout=30)
+    if resp.status_code in (200, 202):
+        log.info(f"Power Automate accepted the request (status {resp.status_code})")
+    else:
+        log.error(f"Power Automate error {resp.status_code}: {resp.text[:250]}")
+        resp.raise_for_status()
+
+
+# ─────────────────────────────────────────────
+#  MAIN
+# ─────────────────────────────────────────────
+
+def main():
+    key = os.environ.get("REGULATOR", "").strip().lower()
+    if key not in REGULATORS:
+        log.error(f"Unknown REGULATOR '{key}'. Available: {', '.join(sorted(REGULATORS))}")
+        return
+    reg = REGULATORS[key]
+
+    log.info("=" * 60)
+    log.info(f"Group Monitor: {reg['regulator']} ({reg['country']})"
+             + (" [TEST MODE]" if CONFIG["test_mode"] else ""))
+
+    seen = load_seen(reg["state_file"])
+    is_first_run = not seen
+
+    all_items = fetch_items(reg)
+    if not all_items:
+        log.error("No items retrieved from any source. Aborting without changing state.")
+        return
+
+    new_items = [i for i in all_items if i["id"] not in seen]
+    log.info(f"Total retrieved: {len(all_items)} | Already seen: {len(seen)} | New: {len(new_items)}")
+
+    # Age filter on EVERY run
+    cutoff = CONFIG["days_lookback"]
+    recent, aged_out = [], []
+    for i in new_items:
+        if i["date"] and (datetime.now() - i["date"]).days > cutoff:
+            aged_out.append(i)
+        else:
+            recent.append(i)
+
+    if aged_out:
+        log.info(f"Age filter: {len(aged_out)} item(s) older than {cutoff} days, not emailing:")
+        for i in aged_out:
+            log.info(f"  SKIPPING (dated {i['date_str']}): {i['title'][:65]}")
+            seen.add(i["id"])
+
+    if is_first_run:
+        log.info(f"First run. Alerting only on items from the last {cutoff} days.")
+
+    if not recent:
+        log.info("Nothing new to alert on.")
+        save_seen(reg["state_file"], seen)
+        return
+
+    if CONFIG["test_mode"]:
+        log.info(f"TEST MODE: limiting from {len(recent)} to 3 items")
+        recent = recent[:3]
+
+    # Classification
+    log.info(f"Classifying {len(recent)} item(s)...")
+    relevant = []
+    for n, i in enumerate(recent, 1):
+        log.info(f"[{n}/{len(recent)}] {i['title'][:70]}")
+        if classify_item(i, reg):
+            relevant.append(i)
+        else:
+            seen.add(i["id"])
+
+    log.info(f"Classification: {len(relevant)} relevant of {len(recent)}")
+    if not relevant:
+        log.info("Nothing relevant to send.")
+        for i in recent:
+            seen.add(i["id"])
+        save_seen(reg["state_file"], seen)
+        return
+
+    # Bulk safeguard
+    review_mode = len(recent) > CONFIG["bulk_threshold"]
+    if review_mode:
+        log.info(f"BULK BATCH DETECTED: {len(recent)} new items in one run "
+                 f"(threshold {CONFIG['bulk_threshold']}). Routing to review.")
+
+    # Analysis
+    log.info(f"Processing {len(relevant)} item(s)...")
+    for n, i in enumerate(relevant, 1):
+        log.info(f"[{n}/{len(relevant)}] {i['title'][:70]}")
+        i["ai"] = analyse(i, get_content(i, reg), reg)
+
+    try:
+        send(relevant, reg, review_mode=review_mode)
+        for i in recent:
+            seen.add(i["id"])
+        save_seen(reg["state_file"], seen)
+    except Exception as e:
+        log.error(f"Send failed: {e}")
+        raise
+
+    log.info(f"{reg['regulator']} monitor finished")
+    log.info("=" * 60)
+
+
+if __name__ == "__main__":
+    main()
