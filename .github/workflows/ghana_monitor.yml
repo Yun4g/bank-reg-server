@@ -2,7 +2,8 @@ name: Ghana Central Bank Monitor
 
 on:
   schedule:
-    # Twice daily is ample for a group reporting cycle: 07:00 and 15:00 UTC
+    # Twice daily is ample for a group reporting cycle: 07:00 and 15:00 UTC.
+    # Ghana is UTC+0, so these land at 07:00 and 15:00 local Accra time.
     - cron: "0 7,15 * * *"
   workflow_dispatch:
 
@@ -22,6 +23,29 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      # Confirms the Bank of Ghana intermediate certificate reached the runner.
+      # Without it the monitor fails with SSLCertVerificationError, so failing
+      # loudly here is better than a confusing SSL error further down.
+      - name: Verify Ghana CA certificate is present
+        run: |
+          if [ ! -f certs/bog_intermediate.pem ]; then
+            echo "ERROR: certs/bog_intermediate.pem is missing from the repository."
+            echo "Bank of Ghana serves an incomplete certificate chain and this file"
+            echo "supplies the missing DigiCert intermediate. Check .gitignore is not"
+            echo "excluding it, then commit and push it."
+            exit 1
+          fi
+          echo "Ghana CA certificate found."
+
+      # CACHE LESSON, DO NOT SIMPLIFY THIS.
+      # GitHub Actions caches are immutable per key. A single actions/cache@v4
+      # step with a static key writes once on the first run and silently rejects
+      # every write after that, so the monitor sees every item as new on every
+      # run and re-sends the same circulars twice daily. This is what caused the
+      # duplicate email flood on the SEC and CBN monitors.
+      # The fix is the split restore and save below: each run saves under a
+      # unique key using github.run_id, and restores the most recent one using
+      # the key prefix in restore-keys. Keep it exactly as written.
       - name: Restore seen cache
         uses: actions/cache/restore@v4
         with:
@@ -37,7 +61,11 @@ jobs:
           POWER_AUTOMATE_URL:      ${{ secrets.POWER_AUTOMATE_URL }}
           GROUP_RECIPIENTS:        ${{ secrets.GROUP_RECIPIENTS }}
           GROUP_REVIEW_RECIPIENTS: ${{ secrets.GROUP_REVIEW_RECIPIENTS }}
-          TEST_MODE:               ${{ secrets.TEST_MODE }}
+          # Set as a plain value, not a secret, so anyone reading this file can
+          # see at a glance that production mode is on. A hidden secret left at
+          # "true" would silently cap every run at three items with no visible
+          # sign of it.
+          TEST_MODE:               "false"
         run: python group_monitor.py
 
       - name: Save seen cache

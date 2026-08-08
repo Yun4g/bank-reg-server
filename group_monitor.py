@@ -1,5 +1,5 @@
 """
-Group Central Bank Monitor — Access Bank Subsidiaries
+Group Central Bank Monitor: Access Bank Subsidiaries
 =====================================================
 One config-driven monitor covering the central banks of Access Bank's
 subsidiary countries. Adding a new country means adding a REGULATORS entry,
@@ -25,6 +25,15 @@ Every lesson from the Nigerian monitors is baked in from the start:
   * Non-English sources are summarised in English; the link always points at
     the original document in its source language.
 
+Certificate handling
+--------------------
+Some regulator sites serve an incomplete certificate chain, meaning they omit
+an intermediate certificate that browsers fetch automatically but Python's
+requests library will not. Bank of Ghana is one of these. The fix is to supply
+the missing intermediate explicitly via the "ca_bundle" config key, which is
+combined with certifi's trusted roots at runtime. SSL verification stays fully
+enabled throughout. Verification is never disabled anywhere in this file.
+
 Environment variables
 ---------------------
     ANTHROPIC_API_KEY        Claude API key
@@ -46,6 +55,8 @@ import re
 import json
 import html
 import logging
+import tempfile
+import certifi
 import requests
 from datetime import datetime
 from email.utils import parsedate_to_datetime
@@ -79,6 +90,30 @@ REGULATORS = {
         "listing_link_pattern": r'href=["\'](https?://www\.bog\.gov\.gh/notice/[^"\']+)["\']',
         "language":     "English",
         "state_file":   "seen_ghana.json",
+        # National flag colours, used for the strip above the email header and
+        # the accent on the subsidiary ribbon. This is what marks an email as
+        # cross-border at a glance, distinguishing it from the Nigerian
+        # monitors, which have no strip. Every new country supplies its own.
+        "flag_colors":  ["#CE1126", "#FCD116", "#006B3F"],
+        # Bank of Ghana serves an INCOMPLETE certificate chain. Their server
+        # omits the DigiCert intermediate that sits between their own
+        # certificate and the DigiCert Global Root G2 already trusted by
+        # certifi. Browsers fetch that intermediate automatically; Python does
+        # not, so every request fails with SSLCertVerificationError.
+        #
+        # certs/bog_intermediate.pem is that missing intermediate:
+        #   Subject : CN=DigiCert Global G2 TLS RSA SHA256 2020 CA1
+        #   Issuer  : CN=DigiCert Global Root G2  (already in certifi)
+        #   Expires : 29 March 2031
+        #
+        # Supplying it completes the chain with verification fully intact.
+        #
+        # WATCH ITEM: the Bank of Ghana leaf certificate expires 24 August
+        # 2026. If they renew onto a different DigiCert intermediate, Ghana
+        # will start failing again. The fail-safe design means the run aborts
+        # loudly without corrupting state, so nothing is lost. If that
+        # happens, re-run the diagnostic and replace this file.
+        "ca_bundle": os.path.join("certs", "bog_intermediate.pem"),
         # Routine, high-volume publications that are NOT regulatory circulars.
         # Bank of Ghana posts gold coin pricing almost daily.
         # IMPORTANT: keep these phrases specific. A bare word like "pricing"
@@ -102,6 +137,9 @@ REGULATORS = {
     # Future countries slot in here, e.g.:
     # "kenya": { ... },
     # "south_africa": { ... },
+    #
+    # Countries whose certificate chain is served correctly simply omit the
+    # "ca_bundle" key and use certifi's trusted roots as normal.
 }
 
 
@@ -148,6 +186,60 @@ HEADERS = {
 RSS_HEADERS = {**HEADERS, "Accept": "application/rss+xml, application/xml, text/xml, */*"}
 
 FONT = "Arial, sans-serif"
+
+
+# ─────────────────────────────────────────────
+#  CERTIFICATE CHAIN HANDLING
+# ─────────────────────────────────────────────
+
+# Built once per run, then reused. Keyed by the configured extra-cert path.
+_VERIFY_CACHE = {}
+
+
+def resolve_verify(reg: dict):
+    """Return the value to pass as requests' verify= for this regulator.
+
+    If the regulator has no "ca_bundle" key, returns True, which means
+    certifi's standard trusted roots. That is the normal case.
+
+    If the regulator does have one, certifi's roots and the supplied
+    intermediate are written to a single temporary bundle file and its path
+    is returned. Verification remains fully enabled either way. This function
+    never returns False and never disables verification.
+    """
+    extra = reg.get("ca_bundle")
+    if not extra:
+        return True
+
+    if extra in _VERIFY_CACHE:
+        return _VERIFY_CACHE[extra]
+
+    if not os.path.exists(extra):
+        log.error(f"Configured ca_bundle not found: {extra}")
+        log.error("Falling back to certifi only. Requests to this regulator will "
+                  "likely fail with SSL errors, which is the safe outcome.")
+        _VERIFY_CACHE[extra] = True
+        return True
+
+    try:
+        with open(certifi.where(), "r", encoding="utf-8") as f:
+            bundle = f.read()
+        with open(extra, "r", encoding="utf-8") as f:
+            bundle = bundle.rstrip() + "\n" + f.read().strip() + "\n"
+
+        safe_name = re.sub(r"[^A-Za-z0-9_.-]", "_", os.path.basename(extra))
+        path = os.path.join(tempfile.gettempdir(), f"group_monitor_ca_{safe_name}")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(bundle)
+
+        log.info(f"CA bundle: certifi plus {extra}")
+        _VERIFY_CACHE[extra] = path
+        return path
+    except OSError as e:
+        log.error(f"Could not build combined CA bundle: {e}")
+        log.error("Falling back to certifi only.")
+        _VERIFY_CACHE[extra] = True
+        return True
 
 
 # ─────────────────────────────────────────────
@@ -205,11 +297,11 @@ def _extract_tag(block: str, tag: str) -> str:
 #  FETCHING
 # ─────────────────────────────────────────────
 
-def fetch_from_feed(url: str) -> list[dict]:
+def fetch_from_feed(url: str, verify=True) -> list[dict]:
     """Try one RSS feed. Returns [] on any failure so the caller can fall back."""
     try:
         log.info(f"  Trying feed: {url}")
-        resp = requests.get(url, headers=RSS_HEADERS, timeout=30)
+        resp = requests.get(url, headers=RSS_HEADERS, timeout=30, verify=verify)
         if resp.status_code != 200:
             log.info(f"    HTTP {resp.status_code}, skipping")
             return []
@@ -243,14 +335,14 @@ def fetch_from_feed(url: str) -> list[dict]:
     return items
 
 
-def fetch_from_listing(reg: dict) -> list[dict]:
+def fetch_from_listing(reg: dict, verify=True) -> list[dict]:
     """Fallback: scrape the notices listing page."""
     url = reg.get("listing_page")
     if not url:
         return []
     try:
         log.info(f"  Trying listing page: {url}")
-        resp = requests.get(url, headers=HEADERS, timeout=30)
+        resp = requests.get(url, headers=HEADERS, timeout=30, verify=verify)
         if resp.status_code != 200:
             log.info(f"    HTTP {resp.status_code}")
             return []
@@ -280,12 +372,13 @@ def fetch_from_listing(reg: dict) -> list[dict]:
 
 def fetch_items(reg: dict) -> list[dict]:
     """Try each configured feed in order, then fall back to the listing page."""
+    verify = resolve_verify(reg)
     for feed_url in reg.get("feeds", []):
-        items = fetch_from_feed(feed_url)
+        items = fetch_from_feed(feed_url, verify=verify)
         if items:
             return items
     log.info("  No feed worked, falling back to listing page")
-    return fetch_from_listing(reg)
+    return fetch_from_listing(reg, verify=verify)
 
 
 # ─────────────────────────────────────────────
@@ -379,11 +472,12 @@ def find_pdf_in_page(page_html: str, base_url: str) -> str:
 
 def get_content(item: dict, reg: dict) -> dict:
     result = {"text": "", "source": "none"}
+    verify = resolve_verify(reg)
 
     def extract_pdf(url):
         try:
             log.info(f"  Downloading PDF: ...{url[-55:]}")
-            r = requests.get(url, headers=HEADERS, timeout=60)
+            r = requests.get(url, headers=HEADERS, timeout=60, verify=verify)
             r.raise_for_status()
             if not r.content.startswith(b"%PDF"):
                 return ""
@@ -405,7 +499,7 @@ def get_content(item: dict, reg: dict) -> dict:
 
     try:
         log.info(f"  Fetching page: {item['link'][:70]}")
-        r = requests.get(item["link"], headers=HEADERS, timeout=30)
+        r = requests.get(item["link"], headers=HEADERS, timeout=30, verify=verify)
         r.raise_for_status()
         page = r.text
     except requests.RequestException as e:
@@ -451,11 +545,11 @@ CONTENT:
 
 Produce JSON with these fields:
 
-1. "summary" — 2 to 3 sentences explaining what this addresses and what it requires.
+1. "summary": 2 to 3 sentences explaining what this addresses and what it requires.
 
-2. "learning_points" — 3 to 5 bullets on practical implications, requirements, deadlines, or what the group and subsidiary teams should know.
+2. "learning_points": 3 to 5 bullets on practical implications, requirements, deadlines, or what the group and subsidiary teams should know.
 
-3. "call_to_action" — specific actions if the item requires any, otherwise an empty list [].
+3. "call_to_action": specific actions if the item requires any, otherwise an empty list [].
 
 WRITING RULES (strict):
 - Do NOT use em dashes. Use commas, periods, semicolons, or parentheses.
@@ -582,21 +676,59 @@ def build_email(items: list[dict], reg: dict) -> str:
     count = len(items)
     intro = "a newly published item" if count == 1 else f"{count} newly published items"
 
+    # Flag strip. Built as a table rather than divs because Outlook's Word
+    # rendering engine handles table cell widths reliably and div percentages
+    # unreliably. font-size:0 and an exact line-height stop Outlook adding
+    # phantom vertical space around the non-breaking space.
+    flag = reg.get("flag_colors") or [primary, primary, primary]
+    width = round(100 / len(flag), 2)
+    cells = "".join(
+        f'<td width="{width}%" style="background:{c}; height:10px; line-height:10px; '
+        f'font-size:0; mso-line-height-rule:exactly;">&nbsp;</td>'
+        for c in flag
+    )
+    flag_strip = (
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+        'border="0" style="border-collapse:collapse; width:100%;">'
+        f'<tr>{cells}</tr></table>'
+    )
+
+    # Subsidiary ribbon, sitting directly under the navy header.
+    ribbon = f"""
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
+               border="0" style="border-collapse:collapse; width:100%;">
+          <tr>
+            <td style="background:#eef2f7; border-left:5px solid {flag[0]};
+                       border-right:1px solid #e5e7eb; border-bottom:1px solid #e5e7eb;
+                       padding:12px 24px; font-family:{FONT}; font-size:11pt;">
+                <span style="color:{primary}; font-weight:bold;">
+                    CROSS BORDER SUBSIDIARY MONITORING
+                </span>
+                <span style="color:#6b7280;">
+                    &nbsp;|&nbsp; {reg['country']} &nbsp;|&nbsp; {reg['subsidiary']}
+                </span>
+            </td>
+          </tr>
+        </table>"""
+
     return f"""
     <html><body style="font-family:{FONT}; background:#f3f4f6; padding:0; margin:0;">
       <div style="width:100%; margin:0;">
 
-        <div style="background:{primary}; padding:24px 28px;
-                    border-radius:10px 10px 0 0; text-align:center;">
+        {flag_strip}
+
+        <div style="background:{primary}; padding:24px 28px; text-align:center;">
             <h2 style="margin:0; color:#fff; font-family:{FONT};
                        font-size:18pt; font-weight:bold;">
                 {reg['regulator']} Regulatory Notification
             </h2>
             <p style="margin:8px 0 0 0; color:{CONFIG['primary_light']};
                       font-family:{FONT}; font-size:11pt;">
-                {reg['country']} | {reg['subsidiary']} | {today}
+                {today}
             </p>
         </div>
+
+        {ribbon}
 
         <div style="background:#fff; padding:24px 28px;
                     border-left:1px solid #e5e7eb; border-right:1px solid #e5e7eb;">
@@ -631,12 +763,16 @@ def build_email(items: list[dict], reg: dict) -> str:
 
 
 def send(items: list[dict], reg: dict, review_mode: bool = False):
+    # Country-first subject line. This distinguishes subsidiary emails from the
+    # Nigerian monitors in the inbox list, and groups them by country when
+    # Outlook sorts alphabetically.
+    prefix = f"{reg['country']} | {reg['regulator']}"
     if len(items) == 1:
         title = items[0]["title"]
-        subject = f"New {reg['short_name']} ({reg['country']}) Update: " + \
-                  (title if len(title) <= 75 else title[:72] + "...")
+        subject = f"{prefix} Update: " + \
+                  (title if len(title) <= 70 else title[:67] + "...")
     else:
-        subject = f"New {reg['short_name']} ({reg['country']}) Updates: {len(items)} New Items"
+        subject = f"{prefix} Updates: {len(items)} New Items"
 
     body = build_email(items, reg)
 
@@ -739,9 +875,9 @@ def main():
         return
 
     # Bulk safeguard
-    review_mode = len(recent) > CONFIG["bulk_threshold"]
+    review_mode = len(relevant) > CONFIG["bulk_threshold"]
     if review_mode:
-        log.info(f"BULK BATCH DETECTED: {len(recent)} new items in one run "
+        log.info(f"BULK BATCH DETECTED: {len(relevant)} relevant items in one run "
                  f"(threshold {CONFIG['bulk_threshold']}). Routing to review.")
 
     # Analysis
