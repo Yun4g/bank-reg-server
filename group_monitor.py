@@ -134,6 +134,57 @@ REGULATORS = {
             "capital requirement", "aml", "cft", "supervis",
         ],
     },
+    "kenya": {
+        "country":      "Kenya",
+        # CONFIRM THE LEGAL ENTITY NAME with Group Office before go-live. The
+        # National Bank of Kenya acquisition may have changed the registered
+        # name of the subsidiary.
+        "subsidiary":   "Access Bank Kenya Plc",
+        "regulator":    "Central Bank of Kenya",
+        "short_name":   "CBK Kenya",
+        "base_url":     "https://www.centralbank.go.ke",
+        # No usable feed. The site-wide RSS at /feed/ carries surveys, MPC
+        # briefings and job adverts, and no circulars at all. The /news/feed/
+        # and /press/feed/ endpoints return valid but empty feeds. So the
+        # listing page is the only source.
+        "feeds": [],
+        "listing_page": "https://www.centralbank.go.ke/policy-procedures/legislation-and-guidelines/circulars/",
+        # Anchor mode: circulars link straight to PDFs under
+        # /uploads/banking_circulars/ and the real title is in the link text.
+        # The path prefix matters. The same page also carries six sidebar PDF
+        # links under /wp-content/uploads/ that appear on every CBK page, and
+        # this pattern excludes them.
+        "listing_anchor_pattern":
+            r'<a\b[^>]*href=["\'](/uploads/banking_circulars/[^"\']+)["\'][^>]*>(.*?)</a>',
+        "language":     "English",
+        "state_file":   "seen_kenya.json",
+        # Kenya flag: black, red, green.
+        "flag_colors":  ["#000000", "#BB0000", "#006600"],
+        # The circulars page carries roughly 150 documents going back to 2008,
+        # with no publication date anywhere in the page, the URL, or the link.
+        # Two safeguards follow from that:
+        #
+        # silent_first_run records everything currently on the page as seen and
+        # emails nothing, so go-live does not produce a 150-item batch.
+        #
+        # year_lookback reads the year out of the title ("... of 2026") and
+        # drops anything older than that many years back. This runs on EVERY
+        # run, not just the first, which is the NAICOM lesson. Titles with no
+        # year are KEPT, never dropped, because losing a real circular is far
+        # worse than an extra email.
+        "silent_first_run": True,
+        "year_lookback":    1,
+        # Everything on this page is a numbered circular, so the deterministic
+        # instrument check catches all of them and no AI classification calls
+        # are made. The noise list is deliberately empty rather than
+        # speculative. Add entries only if real noise appears in live runs.
+        "noise_keywords": [],
+        "instrument_keywords": [
+            "circular", "directive", "guideline", "regulation", "notice",
+            "prudential", "aml", "cft", "licence", "license", "revocation",
+            "capital", "supervis",
+        ],
+    },
     # Future countries slot in here, e.g.:
     # "kenya": { ... },
     # "south_africa": { ... },
@@ -285,6 +336,18 @@ def is_pdf_url(url: str) -> bool:
     return urlparse(url).path.lower().endswith(".pdf")
 
 
+def year_from_title(title: str):
+    """Extract a publication year from a title like 'Banking Circular No. 1 of 2026'.
+
+    Some regulators publish circulars as bare PDF links with no date anywhere in
+    the page, the URL, or the file metadata. The only date signal is the year
+    written into the title itself. Returns None when no year is present, and
+    callers must treat None as 'keep', never as 'drop'.
+    """
+    m = re.search(r"\bof\s+(\d{4})\b", title, re.I)
+    return int(m.group(1)) if m else None
+
+
 def _extract_tag(block: str, tag: str) -> str:
     m = re.search(rf"<{tag}\b[^>]*>\s*<!\[CDATA\[(.*?)\]\]>\s*</{tag}>", block, re.S | re.I)
     if m:
@@ -351,6 +414,40 @@ def fetch_from_listing(reg: dict, verify=True) -> list[dict]:
         return []
 
     page = resp.text
+
+    # Anchor mode. Used where the listing links straight to PDFs and the real
+    # title lives in the anchor text rather than in a URL slug. The pattern must
+    # capture two groups: the href, then the link text.
+    if reg.get("listing_anchor_pattern"):
+        pairs = re.findall(reg["listing_anchor_pattern"], page, re.S | re.I)
+        items, seen_links = [], set()
+        for href, text in pairs:
+            link = urljoin(reg["base_url"], html.unescape(href.strip()))
+            if link in seen_links:
+                continue
+            seen_links.add(link)
+
+            title = clean_html(text)
+            if not title:
+                # Fall back to the filename, stripping the leading numeric file
+                # ID and the extension.
+                name = html.unescape(href.split("/")[-1])
+                name = re.sub(r"^\d+_", "", name)
+                title = re.sub(r"\.pdf$", "", name, flags=re.I).strip()
+            if not title:
+                continue
+
+            items.append({
+                "id":         link.rstrip("/"),
+                "title":      re.sub(r"\s+", " ", title).strip(),
+                "link":       link,
+                "date":       None,     # no date published anywhere on the page
+                "date_str":   "",
+                "categories": [],
+            })
+        log.info(f"    Listing yielded {len(items)} items")
+        return items
+
     links = re.findall(reg["listing_link_pattern"], page)
     links = [l for l in dict.fromkeys(links) if not l.rstrip("/").endswith("/notice")]
 
@@ -826,6 +923,21 @@ def main():
         log.error("No items retrieved from any source. Aborting without changing state.")
         return
 
+    # Silent first run. For regulators whose listing page carries years of
+    # archived material with no dates, going live would otherwise produce one
+    # enormous batch of historical documents. Record everything currently on
+    # the page as seen, email nothing, and alert only on what appears after.
+    if is_first_run and reg.get("silent_first_run"):
+        log.info(f"SILENT FIRST RUN: recording {len(all_items)} existing item(s) "
+                 "as seen. No email will be sent. Future runs will alert only on "
+                 "genuinely new publications.")
+        for i in all_items:
+            seen.add(i["id"])
+        save_seen(reg["state_file"], seen)
+        log.info(f"{reg['regulator']} monitor finished")
+        log.info("=" * 60)
+        return
+
     new_items = [i for i in all_items if i["id"] not in seen]
     log.info(f"Total retrieved: {len(all_items)} | Already seen: {len(seen)} | New: {len(new_items)}")
 
@@ -843,6 +955,24 @@ def main():
         for i in aged_out:
             log.info(f"  SKIPPING (dated {i['date_str']}): {i['title'][:65]}")
             seen.add(i["id"])
+
+    # Year filter, for sources with no real dates. Runs on EVERY run, not only
+    # the first. Titles with no year are kept, never dropped.
+    year_lookback = reg.get("year_lookback")
+    if year_lookback is not None:
+        min_year = datetime.now().year - year_lookback
+        kept, dropped = [], 0
+        for i in recent:
+            y = year_from_title(i["title"])
+            if y is not None and y < min_year:
+                log.info(f"  SKIPPING (title year {y}, older than {min_year}): {i['title'][:60]}")
+                seen.add(i["id"])
+                dropped += 1
+            else:
+                kept.append(i)
+        if dropped:
+            log.info(f"Year filter: {dropped} item(s) older than {min_year}, not emailing")
+        recent = kept
 
     if is_first_run:
         log.info(f"First run. Alerting only on items from the last {cutoff} days.")
