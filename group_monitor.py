@@ -257,6 +257,104 @@ REGULATORS = {
             "capital adequacy", "supervis", "basel", "ifrs",
         ],
     },
+    "tanzania": {
+        "country":      "Tanzania",
+        "subsidiary":   "Access Bank Tanzania Limited",
+        "regulator":    "Bank of Tanzania",
+        "short_name":   "BoT",
+        "base_url":     "https://www.bot.go.tz",
+        "feeds": [],
+        # Bank of Tanzania files publications into numbered categories, which
+        # lets us select exactly the regulatory ones by URL and simply never
+        # fetch the rest. Speeches, economic bulletins, statistical reports,
+        # working papers and annual reports all live under other category
+        # numbers and are excluded by not being listed here, which is cleaner
+        # than filtering them out by keyword afterwards.
+        "listing_pages": [
+            {"listing_page": "https://www.bot.go.tz/Publications/Filter/39"},   # Circulars
+            {"listing_page": "https://www.bot.go.tz/Publications/Filter/38"},   # Regulations
+            {"listing_page": "https://www.bot.go.tz/Publications/Filter/40"},   # Guidelines
+            {"listing_page": "https://www.bot.go.tz/PressRelease"},             # Public Notices
+        ],
+        "listing_table_mode": True,
+        "title_from_anchor":  True,
+        # Every Bank of Tanzania document is named YYYYMMDD plus a timestamp,
+        # e.g. 2026080619034782.pdf. Reading the date from the filename avoids
+        # a real ambiguity: the publications pages render dates as "04 May
+        # 2026" while Public Notices renders them as "8/6/2026", and the latter
+        # is month-first. Guessing wrong would misdate items by up to eleven
+        # months and silently defeat the age filter. The filename is
+        # unambiguous and consistent across every page.
+        "date_from_filename": True,
+        # Titles carry a trailing category label, e.g. "Directives on Foreign
+        # Exchange Operations - Circulars". Stripped for readability.
+        "title_strip_suffixes": [
+            "Circulars", "Regulations", "Guidelines", "Acts", "Rules",
+            "Frameworks", "Procedures",
+        ],
+        "language":     "English",
+        "state_file":   "seen_tanzania.json",
+        # Tanzania flag: green, black, light blue.
+        "flag_colors":  ["#1EB53A", "#000000", "#00A3DD"],
+        "subsidiary_branding": True,
+        # Real dates are available, so the standard 90-day age filter applies.
+        # This matters here: the Public Notices page carries the entire archive
+        # of 423 documents on a single page, and the age filter is what keeps
+        # that from becoming a first-run flood.
+        #
+        # HARD EXCLUSIONS. These run BEFORE the instrument check, and are the
+        # one place a title containing "notice" or "guideline" can still be
+        # dropped. Necessary here because Bank of Tanzania labels scholarships,
+        # scrap equipment auctions and securities calendars exactly the same
+        # way it labels prudential directives.
+        #
+        # Every phrase below could not plausibly appear in a genuine instrument
+        # imposing obligations on a bank. Do not add anything broader. In
+        # particular, never add "fees and charges", "licence" or "supervision",
+        # all of which appear in real Tanzanian circulars.
+        #
+        # Every exclusion is logged by title, so a wrong drop is visible.
+        "hard_exclude_keywords": [
+            "scholarship", "memorial lecture", "memorial masters",
+            "vacancy", "vacancies", "aptitude test", "internship",
+            "mnada",                      # Swahili: public auction
+            "issuance calendar", "issuance calender",
+            "mortgage market update",
+            "nanenane",                   # agricultural exhibition
+            "commemorative coin", "commemorative coins",
+        ],
+        # Noise. The chosen categories are mostly clean, but three kinds of
+        # item still slip in: Swahili duplicates of English documents, World
+        # Bank project paperwork filed under Guidelines, and scholarship or
+        # recruitment notices. Public Notices additionally carries monetary
+        # policy statements, auction results and securities calendars.
+        #
+        # The Swahili entries are worth a word. They are the same regulatory
+        # content in translation, so dropping them loses nothing, and keeping
+        # them would deliver every instrument twice. "kanuni" (regulations),
+        # "tangazo" (notice), "mwongozo" (guideline) and "waraka" (circular)
+        # identify them reliably.
+        "noise_keywords": [
+            # Swahili duplicates of English documents
+            "kanuni za", "tangazo", "mwongozo", "waraka", "taarifa kwa umma",
+            # Monetary policy, markets and statistics
+            "monetary policy committee", "monetary policy statement",
+            "issuance calendar", "auction", "treasury bill", "treasury bond",
+            "yield curve", "exchange rate", "economic bulletin",
+            "financial position", "communiqu",
+            # Recruitment, scholarships and internal administration
+            "scholarship", "vacancy", "vacancies", "recruitment", "internship",
+            "memorial", "tender", "procurement", "expression of interest",
+            # Project documentation, not regulatory instruments
+            "stakeholder engagement plan", "environment and social management",
+            "p500471", "survey of companies", "public holidays",
+        ],
+        "instrument_keywords": [
+            "circular", "directive", "guideline", "regulation", "notice",
+            "framework", "licence", "license", "revocation", "prudential",
+            "aml", "cft", "supervis", "capital", "basel", "compliance",
+        ],
+    },
     # Future countries slot in here, e.g.:
     # "kenya": { ... },
     # "south_africa": { ... },
@@ -508,14 +606,45 @@ def fetch_from_listing(reg: dict, verify=True) -> list[dict]:
                 continue
             seen_links.add(link)
 
-            # ISO date from the <time> element, e.g. 2026-08-20T12:00:00Z
+            # Publication date. Three sources, tried in order of reliability.
             date = None
+
+            # 1. An ISO <time> element, e.g. 2026-08-20T12:00:00Z (Botswana).
             dm = re.search(r'<time[^>]*datetime=["\'](\d{4}-\d{2}-\d{2})', row, re.I)
             if dm:
                 try:
                     date = datetime.strptime(dm.group(1), "%Y-%m-%d")
                 except ValueError:
                     date = None
+
+            # 2. A YYYYMMDD prefix on the document filename (Bank of Tanzania
+            #    names every file 2026080619034782.pdf, being the date plus a
+            #    timestamp). This is preferred over the displayed date because
+            #    it carries no ambiguity: Tanzania renders dates as 8/6/2026 on
+            #    one page and 06 Aug 2026 on another, and month-first versus
+            #    day-first cannot be told apart from the digits alone. The
+            #    filename always reads year, month, day.
+            if date is None and reg.get("date_from_filename"):
+                fm = re.search(r"/(\d{4})(\d{2})(\d{2})\d*\.pdf", doc, re.I)
+                if fm:
+                    y, mth, d = (int(g) for g in fm.groups())
+                    try:
+                        date = datetime(y, mth, d)
+                    except ValueError:
+                        date = None
+
+            # 3. A plain text date in one of the cells, e.g. 04 May 2026.
+            if date is None:
+                tm2 = re.search(
+                    r"\b(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
+                    r"[a-z]*\s+(20\d{2})\b", clean_html(row), re.I)
+                if tm2:
+                    try:
+                        date = datetime.strptime(
+                            f"{tm2.group(1)} {tm2.group(2)[:3].title()} {tm2.group(3)}",
+                            "%d %b %Y")
+                    except ValueError:
+                        date = None
 
             # Title cell. Prefer the cell the config points at, then fall back
             # to the longest text cell that is not a bare "Download" label.
@@ -526,6 +655,20 @@ def fetch_from_listing(reg: dict, verify=True) -> list[dict]:
                                row, re.S | re.I)
                 if tm:
                     title = clean_html(tm.group(1))
+            if not title and reg.get("title_from_anchor"):
+                # The title is the text of the document link itself, or its
+                # title attribute where the link text is empty.
+                am = re.search(
+                    r'<a\b[^>]*href=["\'][^"\']+\.pdf[^"\']*["\'][^>]*>(.*?)</a>',
+                    row, re.S | re.I)
+                if am:
+                    title = clean_html(am.group(1))
+                if not title:
+                    at = re.search(
+                        r'<a\b[^>]*title=["\']([^"\']+)["\'][^>]*href=["\'][^"\']+\.pdf',
+                        row, re.I)
+                    if at:
+                        title = clean_html(at.group(1))
             if not title:
                 cells = [clean_html(c) for c in
                          re.findall(r"<td\b[^>]*>(.*?)</td>", row, re.S | re.I)]
@@ -537,6 +680,13 @@ def fetch_from_listing(reg: dict, verify=True) -> list[dict]:
                 title = re.sub(r"\.pdf$", "", name, flags=re.I).replace("%20", " ").strip()
             if not title:
                 continue
+
+            # Strip a trailing category suffix. Bank of Tanzania appends the
+            # section name to every title, e.g. "Directives on Foreign Exchange
+            # Operations - Circulars", which reads awkwardly in an email.
+            for suffix in reg.get("title_strip_suffixes", []):
+                title = re.sub(rf"\s*[-–]\s*{re.escape(suffix)}\s*$", "",
+                               title, flags=re.I)
 
             items.append({
                 "id":         link.rstrip("/"),
@@ -638,6 +788,30 @@ def fetch_items(reg: dict) -> list[dict]:
 #  FILTERING
 # ─────────────────────────────────────────────
 
+def is_hard_excluded(title: str, reg: dict) -> bool:
+    """Check phrases that run BEFORE the instrument check.
+
+    This is the one place where a title containing "circular", "notice" or
+    "guideline" can still be dropped, so the list must stay very narrow.
+
+    It exists because some regulators label almost everything as a notice or a
+    guideline, including material that has nothing to do with banking
+    supervision. Bank of Tanzania publishes scholarship guidelines, auctions of
+    scrap equipment, and government securities calendars under exactly the same
+    labels as prudential directives, so the ordinary noise list never gets a
+    chance to run.
+
+    The bar for adding a phrase here is that it could not plausibly appear in
+    the title of a genuine instrument imposing obligations on a bank. "Fees and
+    charges" would fail that test and must never be added. "Scholarship" passes.
+
+    Every exclusion is logged by name, so a wrongly dropped item is visible in
+    the run log rather than disappearing silently.
+    """
+    t = title.lower()
+    return any(k in t for k in reg.get("hard_exclude_keywords", []))
+
+
 def is_noise(title: str, reg: dict) -> bool:
     t = title.lower()
     return any(k in t for k in reg.get("noise_keywords", []))
@@ -652,12 +826,21 @@ def is_obvious_instrument(title: str, reg: dict) -> bool:
 def classify_item(item: dict, reg: dict) -> bool:
     """Deterministic rules first, AI only for genuinely ambiguous items.
 
-    Order matters. The instrument check runs BEFORE the noise check, so that
-    an explicitly labelled directive, notice, or guideline can never be
-    silently discarded by a broad noise keyword. Silently dropping a real
-    instrument is the worst failure mode for a compliance tool, so the
-    instrument label always wins.
+    Order matters. The hard exclusion runs first, then the instrument check,
+    then the noise check.
+
+    The instrument check sits ahead of the noise check so that an explicitly
+    labelled directive, notice, or guideline can never be silently discarded by
+    a broad noise keyword. Silently dropping a real instrument is the worst
+    failure mode for a compliance tool, so the instrument label wins.
+
+    The hard exclusion is the single deliberate exception to that, and it is
+    kept narrow and logged. See is_hard_excluded for why it exists.
     """
+    if is_hard_excluded(item["title"], reg):
+        log.info(f"  HARD EXCLUDE (not a banking instrument): {item['title'][:70]}")
+        return False
+
     if is_obvious_instrument(item["title"], reg):
         log.info(f"  RELEVANT (explicit instrument, deterministic): {item['title'][:60]}")
         return True
