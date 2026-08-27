@@ -1,0 +1,58 @@
+name: Botswana Central Bank Monitor
+
+on:
+  schedule:
+    # Bank of Botswana publishes press releases and public notices a few times
+    # a month, so once daily at 09:00 UTC (11:00 Gaborone) is sufficient.
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      # CACHE LESSON, DO NOT SIMPLIFY THIS.
+      # GitHub Actions caches are immutable per key. A single actions/cache@v4
+      # step with a static key writes once on the first run and silently
+      # rejects every write after that, so the monitor sees every item as new
+      # on every run and re-sends the same circulars. This caused the duplicate
+      # email flood on the SEC and CBN monitors.
+      # The fix is the split restore and save below: each run saves under a
+      # unique key using github.run_id, and restores the most recent one using
+      # the key prefix in restore-keys. Keep it exactly as written.
+      - name: Restore seen cache
+        uses: actions/cache/restore@v4
+        with:
+          path: seen_botswana.json
+          key: seen-botswana-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            seen-botswana-${{ runner.os }}-
+
+      - name: Run Botswana monitor
+        env:
+          REGULATOR:               botswana
+          ANTHROPIC_API_KEY:       ${{ secrets.ANTHROPIC_API_KEY }}
+          POWER_AUTOMATE_URL:      ${{ secrets.POWER_AUTOMATE_URL }}
+          GROUP_RECIPIENTS:        ${{ secrets.GROUP_RECIPIENTS }}
+          GROUP_REVIEW_RECIPIENTS: ${{ secrets.GROUP_REVIEW_RECIPIENTS }}
+          TEST_MODE:               "false"
+        run: python group_monitor.py
+
+      - name: Save seen cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: seen_botswana.json
+          key: seen-botswana-${{ runner.os }}-${{ github.run_id }}

@@ -95,6 +95,9 @@ REGULATORS = {
         # cross-border at a glance, distinguishing it from the Nigerian
         # monitors, which have no strip. Every new country supplies its own.
         "flag_colors":  ["#CE1126", "#FCD116", "#006B3F"],
+        # Turns on the flag strip, the cross-border ribbon, and the
+        # country-first subject line. Home-country regulators omit this.
+        "subsidiary_branding": True,
         # Bank of Ghana serves an INCOMPLETE certificate chain. Their server
         # omits the DigiCert intermediate that sits between their own
         # certificate and the DigiCert Global Root G2 already trusted by
@@ -160,6 +163,7 @@ REGULATORS = {
         "state_file":   "seen_kenya.json",
         # Kenya flag: black, red, green.
         "flag_colors":  ["#000000", "#BB0000", "#006600"],
+        "subsidiary_branding": True,
         # The circulars page carries roughly 150 documents going back to 2008,
         # with no publication date anywhere in the page, the URL, or the link.
         # Two safeguards follow from that:
@@ -183,6 +187,74 @@ REGULATORS = {
             "circular", "directive", "guideline", "regulation", "notice",
             "prudential", "aml", "cft", "licence", "license", "revocation",
             "capital", "supervis",
+        ],
+    },
+    "botswana": {
+        "country":      "Botswana",
+        "subsidiary":   "Access Bank Botswana Limited",
+        "regulator":    "Bank of Botswana",
+        "short_name":   "BoB",
+        "base_url":     "https://www.bankofbotswana.bw",
+        "feeds": [],
+        # Two sources, combined into one monitor.
+        #
+        # The circulars page holds the formal instruments but is nearly
+        # dormant; its newest item dates from 2020. On its own it would send
+        # almost nothing. The press releases page is where Bank of Botswana
+        # actually publishes now, including the public notices that carry
+        # regulatory weight, so both are needed for real coverage.
+        "listing_pages": [
+            {"listing_page":
+                "https://www.bankofbotswana.bw/index.php/content/circulars-and-directives",
+             # Anchor mode: titles sit in the link text on this page.
+             "listing_anchor_pattern":
+                r'<a\b[^>]*href=["\']([^"\']+\.pdf[^"\']*)["\'][^>]*>(.*?)</a>',
+             "listing_table_mode": False},
+            {"listing_page":
+                "https://www.bankofbotswana.bw/index.php/press-releases",
+             # Table mode: a Drupal table whose first column is a <time>
+             # element with a real ISO date, second column the title, third the
+             # English PDF, fourth a Setswana translation of the same document.
+             # Only the first PDF per row is taken, so the translation does not
+             # arrive as a duplicate.
+             "listing_table_mode": True,
+             "listing_title_cell_marker": "views-field-title",
+             "listing_anchor_pattern": ""},
+        ],
+        "language":     "English",
+        "state_file":   "seen_botswana.json",
+        # Botswana flag: light blue, black, white.
+        "flag_colors":  ["#75AADB", "#000000", "#FFFFFF"],
+        "subsidiary_branding": True,
+        # Real ISO publication dates are supplied on the press releases page,
+        # so the standard 90-day age filter applies. No silent first run and no
+        # year filter are needed here, unlike Kenya.
+        #
+        # The circulars page carries no dates, but it holds only seven items
+        # and they are all genuine instruments, so letting them through on the
+        # first run is acceptable and arguably useful as a baseline.
+        #
+        # Noise: the press releases page also carries monetary policy
+        # statements, credit rating news, the Governor's engagements, and
+        # market data. These are not regulatory instruments for Access Bank
+        # Botswana. As always, keep these phrases specific, and note the
+        # instrument check still runs FIRST, so a genuine directive whose title
+        # happens to contain one of these words is still kept.
+        "noise_keywords": [
+            "monetary policy committee", "monetary policy statement",
+            "credit rating", "s&p global", "moody", "fitch",
+            "governor participated", "governor attended", "speech",
+            "exchange rate", "pula exchange", "monthly financial position",
+            "economic and financial statistics", "statistics bulletin",
+            "business expectations survey", "public perception",
+            "vacancy", "vacancies", "tender", "procurement",
+            "annual report", "quarterly report",
+        ],
+        "instrument_keywords": [
+            "circular", "directive", "guideline", "regulation",
+            "public notice", "notice to banks", "determination",
+            "prudential", "aml", "cft", "licence", "license", "revocation",
+            "capital adequacy", "supervis", "basel", "ifrs",
         ],
     },
     # Future countries slot in here, e.g.:
@@ -415,6 +487,68 @@ def fetch_from_listing(reg: dict, verify=True) -> list[dict]:
 
     page = resp.text
 
+    # Table mode. Used where the listing is a proper HTML table carrying a
+    # publication date, a title, and a document link in separate cells. This is
+    # the richest source shape available: the date is machine readable, so the
+    # standard age filter applies and no year-guessing is needed.
+    #
+    # Only the FIRST PDF link in each row is taken. Some regulators put a
+    # translated copy of the same document in a later column (Bank of Botswana
+    # supplies a Setswana version beside the English one), and taking every
+    # link would deliver each item twice.
+    if reg.get("listing_table_mode"):
+        items, seen_links = [], set()
+        for row in re.findall(r"<tr\b[^>]*>(.*?)</tr>", page, re.S | re.I):
+            hrefs = re.findall(r'<a\b[^>]*href=["\']([^"\']+)["\']', row, re.I)
+            doc = next((h for h in hrefs if ".pdf" in h.lower()), "")
+            if not doc:
+                continue
+            link = urljoin(reg["base_url"], html.unescape(doc.strip()))
+            if link in seen_links:
+                continue
+            seen_links.add(link)
+
+            # ISO date from the <time> element, e.g. 2026-08-20T12:00:00Z
+            date = None
+            dm = re.search(r'<time[^>]*datetime=["\'](\d{4}-\d{2}-\d{2})', row, re.I)
+            if dm:
+                try:
+                    date = datetime.strptime(dm.group(1), "%Y-%m-%d")
+                except ValueError:
+                    date = None
+
+            # Title cell. Prefer the cell the config points at, then fall back
+            # to the longest text cell that is not a bare "Download" label.
+            title = ""
+            marker = reg.get("listing_title_cell_marker")
+            if marker:
+                tm = re.search(rf'<td[^>]*{re.escape(marker)}[^>]*>(.*?)</td>',
+                               row, re.S | re.I)
+                if tm:
+                    title = clean_html(tm.group(1))
+            if not title:
+                cells = [clean_html(c) for c in
+                         re.findall(r"<td\b[^>]*>(.*?)</td>", row, re.S | re.I)]
+                cells = [c for c in cells
+                         if c and c.lower() not in ("download", "file", "pdf")]
+                title = max(cells, key=len) if cells else ""
+            if not title:
+                name = html.unescape(doc.split("/")[-1])
+                title = re.sub(r"\.pdf$", "", name, flags=re.I).replace("%20", " ").strip()
+            if not title:
+                continue
+
+            items.append({
+                "id":         link.rstrip("/"),
+                "title":      re.sub(r"\s+", " ", title).strip(),
+                "link":       link,
+                "date":       date,
+                "date_str":   date.strftime("%d/%m/%Y") if date else "",
+                "categories": [],
+            })
+        log.info(f"    Listing yielded {len(items)} items")
+        return items
+
     # Anchor mode. Used where the listing links straight to PDFs and the real
     # title lives in the anchor text rather than in a URL slug. The pattern must
     # capture two groups: the href, then the link text.
@@ -468,12 +602,34 @@ def fetch_from_listing(reg: dict, verify=True) -> list[dict]:
 
 
 def fetch_items(reg: dict) -> list[dict]:
-    """Try each configured feed in order, then fall back to the listing page."""
+    """Try each configured feed in order, then fall back to the listing page(s).
+
+    Some regulators split their material across more than one page. Bank of
+    Botswana keeps circulars and directives on one page and public notices on
+    another, and both matter. Where "listing_pages" is set, every page is
+    fetched and the results combined, de-duplicated by link. Where only
+    "listing_page" is set, behaviour is unchanged.
+    """
     verify = resolve_verify(reg)
     for feed_url in reg.get("feeds", []):
         items = fetch_from_feed(feed_url, verify=verify)
         if items:
             return items
+
+    pages = reg.get("listing_pages")
+    if pages:
+        combined, seen_ids = [], set()
+        for page_cfg in pages:
+            # Each entry may override listing settings for that page only.
+            page_reg = {**reg, **page_cfg}
+            for item in fetch_from_listing(page_reg, verify=verify):
+                if item["id"] in seen_ids:
+                    continue
+                seen_ids.add(item["id"])
+                combined.append(item)
+        log.info(f"  Combined across {len(pages)} page(s): {len(combined)} unique items")
+        return combined
+
     log.info("  No feed worked, falling back to listing page")
     return fetch_from_listing(reg, verify=verify)
 
@@ -617,12 +773,40 @@ def get_content(item: dict, reg: dict) -> dict:
 
 
 def analyse(item: dict, content: dict, reg: dict) -> dict:
+    # NO CONTENT, NO ANALYSIS.
+    #
+    # If extraction failed, the only thing we hold is the title. Asking the AI
+    # for a summary and three to five learning points on that basis produces
+    # fluent, confident, invented content: it has nothing to summarise, so it
+    # fills the shape from the title alone. That output then goes out under
+    # Internal Audit's name, which is worse than sending nothing.
+    #
+    # Scanned image PDFs are the common cause. Several Bank of Botswana
+    # circulars are scans with no extractable text layer.
+    #
+    # So when there is no content, return a deterministic block that states
+    # plainly what happened and points the reader at the source. No AI call is
+    # made, so nothing can be fabricated and no tokens are spent.
     if content["source"] == "none" or not content["text"]:
-        body = f"Title: {item['title']}\n\nFull content could not be retrieved automatically."
-        note = "title only"
-    else:
-        body = content["text"]
-        note = content["source"]
+        log.info("  NO CONTENT EXTRACTED: sending title and link only, no AI analysis. "
+                 "The document is most likely a scanned image.")
+        return {
+            "summary": "The full text of this publication could not be read "
+                       "automatically, so no summary is provided. This usually means "
+                       "the document is a scanned image rather than searchable text. "
+                       "Please open the document directly using the link below.",
+            "learning_points": [
+                "This item is listed here so that it is not missed, but its contents "
+                "have not been analysed.",
+                "Review the document at the link below and assess the implications for "
+                f"{reg['subsidiary']} directly.",
+            ],
+            "call_to_action": [],
+            "no_content": True,
+        }
+
+    body = content["text"]
+    note = content["source"]
 
     log.info(f"  Analysing ({note}, {len(body)} chars)")
 
@@ -707,6 +891,20 @@ def build_block(item: dict, reg: dict) -> str:
     primary = CONFIG["primary_color"]
     ai = item["ai"]
 
+    # Items whose text could not be extracted are labelled explicitly and use
+    # neutral grey rather than the usual blue and amber. A reader scanning the
+    # email must be able to tell at a glance which entries were actually read
+    # and which were not.
+    unread = ai.get("no_content", False)
+    summary_label = "DOCUMENT NOT ANALYSED" if unread else "SUMMARY"
+    summary_bg = "#f3f4f6" if unread else "#f1f5f9"
+    summary_edge = "#9ca3af" if unread else primary
+    summary_text_color = "#4b5563" if unread else primary
+    points_label = "WHAT THIS MEANS FOR YOU" if unread else "KEY LEARNING POINTS"
+    points_bg = "#f3f4f6" if unread else "#fef3c7"
+    points_edge = "#9ca3af" if unread else "#ca8a04"
+    points_text_color = "#4b5563" if unread else "#92400e"
+
     date_line = f"Date: {item['date_str']}" if item["date_str"] else \
                 "Publication date not confirmed, recently published on the regulator's portal"
 
@@ -740,18 +938,18 @@ def build_block(item: dict, reg: dict) -> str:
             {date_line}
         </p>
 
-        <div style="background:#f1f5f9; border-left:4px solid {primary};
+        <div style="background:{summary_bg}; border-left:4px solid {summary_edge};
                     padding:14px 16px; margin:14px 0; border-radius:4px;">
             <p style="margin:0 0 6px 0; font-family:{FONT}; font-weight:bold;
-                      color:{primary}; font-size:11pt;">SUMMARY</p>
+                      color:{summary_text_color}; font-size:11pt;">{summary_label}</p>
             <p style="margin:0; color:#374151; font-family:{FONT}; font-size:12pt;
                       line-height:1.6; text-align:justify;">{ai.get('summary','')}</p>
         </div>
 
-        <div style="background:#fef3c7; border-left:4px solid #ca8a04;
+        <div style="background:{points_bg}; border-left:4px solid {points_edge};
                     padding:14px 16px; margin:14px 0; border-radius:4px;">
             <p style="margin:0 0 8px 0; font-family:{FONT}; font-weight:bold;
-                      color:#92400e; font-size:11pt;">KEY LEARNING POINTS</p>
+                      color:{points_text_color}; font-size:11pt;">{points_label}</p>
             <ul style="margin:0; padding-left:20px;">{learning}</ul>
         </div>
 
@@ -773,25 +971,30 @@ def build_email(items: list[dict], reg: dict) -> str:
     count = len(items)
     intro = "a newly published item" if count == 1 else f"{count} newly published items"
 
-    # Flag strip. Built as a table rather than divs because Outlook's Word
-    # rendering engine handles table cell widths reliably and div percentages
-    # unreliably. font-size:0 and an exact line-height stop Outlook adding
-    # phantom vertical space around the non-breaking space.
-    flag = reg.get("flag_colors") or [primary, primary, primary]
-    width = round(100 / len(flag), 2)
-    cells = "".join(
-        f'<td width="{width}%" style="background:{c}; height:10px; line-height:10px; '
-        f'font-size:0; mso-line-height-rule:exactly;">&nbsp;</td>'
-        for c in flag
-    )
-    flag_strip = (
-        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
-        'border="0" style="border-collapse:collapse; width:100%;">'
-        f'<tr>{cells}</tr></table>'
-    )
+    # Flag strip and subsidiary ribbon, shown only for cross-border subsidiary
+    # monitors. Nigerian regulators (home country) omit both, so their emails
+    # keep the plain navy header they have always had.
+    flag_strip = ""
+    ribbon = ""
+    if reg.get("subsidiary_branding"):
+        # Built as a table rather than divs because Outlook's Word rendering
+        # engine handles table cell widths reliably and div percentages
+        # unreliably. font-size:0 and an exact line-height stop Outlook adding
+        # phantom vertical space around the non-breaking space.
+        flag = reg.get("flag_colors") or [primary, primary, primary]
+        width = round(100 / len(flag), 2)
+        cells = "".join(
+            f'<td width="{width}%" style="background:{c}; height:10px; line-height:10px; '
+            f'font-size:0; mso-line-height-rule:exactly;">&nbsp;</td>'
+            for c in flag
+        )
+        flag_strip = (
+            '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+            'border="0" style="border-collapse:collapse; width:100%;">'
+            f'<tr>{cells}</tr></table>'
+        )
 
-    # Subsidiary ribbon, sitting directly under the navy header.
-    ribbon = f"""
+        ribbon = f"""
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
                border="0" style="border-collapse:collapse; width:100%;">
           <tr>
@@ -808,20 +1011,34 @@ def build_email(items: list[dict], reg: dict) -> str:
           </tr>
         </table>"""
 
+    # Subtitle. Subsidiary emails carry the country in the ribbon, so the header
+    # shows the date alone. Home-country emails put the entity here instead.
+    subtitle = today if reg.get("subsidiary_branding") else f"{reg['subsidiary']} | {today}"
+
+    # Header corners are rounded only when nothing sits above the header.
+    header_radius = "" if reg.get("subsidiary_branding") else "border-radius:10px 10px 0 0;"
+
+    role = reg.get("regulator_role", "the primary regulator of")
+    footer_note = reg.get(
+        "footer_note",
+        "Note:  This is an automated notification from the Internal Audit "
+        "Regulatory Circular Monitoring System."
+    )
+
     return f"""
     <html><body style="font-family:{FONT}; background:#f3f4f6; padding:0; margin:0;">
       <div style="width:100%; margin:0;">
 
         {flag_strip}
 
-        <div style="background:{primary}; padding:24px 28px; text-align:center;">
+        <div style="background:{primary}; padding:24px 28px; {header_radius} text-align:center;">
             <h2 style="margin:0; color:#fff; font-family:{FONT};
                        font-size:18pt; font-weight:bold;">
                 {reg['regulator']} Regulatory Notification
             </h2>
             <p style="margin:8px 0 0 0; color:{CONFIG['primary_light']};
                       font-family:{FONT}; font-size:11pt;">
-                {today}
+                {subtitle}
             </p>
         </div>
 
@@ -833,7 +1050,7 @@ def build_email(items: list[dict], reg: dict) -> str:
                       font-size:12pt; line-height:1.6; text-align:justify;">
                 Dear Team,<br><br>
                 This is a regulatory update from the {reg['regulator']} ({reg['country']}),
-                the primary regulator of {reg['subsidiary']}, regarding {intro}. Details are below.
+                {role} {reg['subsidiary']}, regarding {intro}. Details are below.
             </p>
         </div>
 
@@ -851,7 +1068,7 @@ def build_email(items: list[dict], reg: dict) -> str:
         <div style="background:{CONFIG['footer_bg']}; padding:20px 28px;
                     border-radius:0 0 10px 10px; color:{CONFIG['footer_text']};
                     font-family:{FONT}; font-size:11pt; text-align:center; line-height:1.6;">
-            Note:  This is an automated notification from the Internal Audit Regulatory Circular Monitoring System.
+            {footer_note}
         </div>
 
       </div>
@@ -863,7 +1080,10 @@ def send(items: list[dict], reg: dict, review_mode: bool = False):
     # Country-first subject line. This distinguishes subsidiary emails from the
     # Nigerian monitors in the inbox list, and groups them by country when
     # Outlook sorts alphabetically.
-    prefix = f"{reg['country']} | {reg['regulator']}"
+    if reg.get("subsidiary_branding"):
+        prefix = f"{reg['country']} | {reg['regulator']}"
+    else:
+        prefix = f"New {reg['short_name']}"
     if len(items) == 1:
         title = items[0]["title"]
         subject = f"{prefix} Update: " + \
