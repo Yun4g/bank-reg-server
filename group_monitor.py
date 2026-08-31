@@ -469,15 +469,21 @@ REGULATORS = {
         # bulletins and monetary policy communiqués without needing a keyword
         # list, the same approach used for Tanzania.
         #
-        # The page parameter accumulates rather than paginating: page=2 returns
-        # ten items, not the second five. Requesting page=3 therefore gives the
-        # fifteen most recent in each category, which is ample headroom for a
-        # daily run while keeping the response small.
+        # PAGINATION: the page parameter selects a page of five results, it
+        # does NOT accumulate. An earlier reading of the "10 de 317 resultados"
+        # counter suggested otherwise, and requesting page=3 fetched the third
+        # page of five, silently missing everything published since. Pages 1
+        # and 2 of each category are fetched instead, giving the ten most
+        # recent per category, which is ample for a daily run.
         "listing_pages": [
             {"listing_page": "https://www.bancomoc.mz/pt/o-banco/normativos/"
-                             "?category=Avisos&page=3"},
+                             "?category=Avisos&page=1"},
             {"listing_page": "https://www.bancomoc.mz/pt/o-banco/normativos/"
-                             "?category=Circulares&page=3"},
+                             "?category=Avisos&page=2"},
+            {"listing_page": "https://www.bancomoc.mz/pt/o-banco/normativos/"
+                             "?category=Circulares&page=1"},
+            {"listing_page": "https://www.bancomoc.mz/pt/o-banco/normativos/"
+                             "?category=Circulares&page=2"},
         ],
         # Block mode: each item is a <div class="download"> holding the link,
         # a date paragraph and a title paragraph.
@@ -1259,9 +1265,26 @@ def analyse(item: dict, content: dict, reg: dict) -> dict:
     log.info(f"  Analysing ({note}, {len(body)} chars)")
 
     lang_note = ""
-    if reg.get("language", "English") != "English":
-        lang_note = (f"\nThe source document is in {reg['language']}. "
-                     "Write your entire response in English. Do not translate the document title.")
+    title_field = ""
+    is_foreign = reg.get("language", "English") != "English"
+    json_extra = ', "title_english": "..."' if is_foreign else ""
+    if is_foreign:
+        lang_note = (
+            f"\nThe source document is in {reg['language']}. Write your entire "
+            "response in English. Do NOT translate the document title in the "
+            "\"title_english\" field into anything other than English, and do not "
+            "restate the original title there."
+        )
+        # A separate field, so the original title still appears in the email
+        # exactly as the regulator published it. The translation sits beneath
+        # it. Readers scanning the inbox should not have to parse Portuguese or
+        # French to know whether an item concerns them, but the official name
+        # must stay intact so it matches the regulator's site and can be cited.
+        title_field = (
+            '\n\n4. "title_english" — a faithful English translation of the '
+            'document title only. One line, no commentary, no added words. '
+            'If the title is already in English, return an empty string.'
+        )
 
     prompt = f"""You are a banking compliance analyst at the group office of a Nigerian bank. The {reg['regulator']} ({reg['country']}) has published this item. Produce a professional briefing for the Group Internal Audit team, who oversee {reg['subsidiary']}.
 
@@ -1278,7 +1301,7 @@ Produce JSON with these fields:
 
 2. "learning_points": 3 to 5 bullets on practical implications, requirements, deadlines, or what the group and subsidiary teams should know.
 
-3. "call_to_action": specific actions if the item requires any, otherwise an empty list [].
+3. "call_to_action": specific actions if the item requires any, otherwise an empty list [].{title_field}
 
 WRITING RULES (strict):
 - Do NOT use em dashes. Use commas, periods, semicolons, or parentheses.
@@ -1290,7 +1313,7 @@ WRITING RULES (strict):
 - Where useful, note the implication for the subsidiary specifically.
 
 Respond with ONLY this JSON, no code fences:
-{{"summary": "...", "learning_points": ["...", "...", "..."], "call_to_action": ["..."]}}"""
+{{"summary": "...", "learning_points": ["...", "...", "..."], "call_to_action": ["..."]{json_extra}}}"""
 
     try:
         resp = requests.post(
@@ -1318,6 +1341,7 @@ Respond with ONLY this JSON, no code fences:
         data.setdefault("summary", "")
         data.setdefault("learning_points", [])
         data.setdefault("call_to_action", [])
+        data.setdefault("title_english", "")
         log.info(f"  Analysis complete: {len(data['learning_points'])} points, "
                  f"{len(data['call_to_action'])} actions")
         return data
@@ -1377,12 +1401,26 @@ def build_block(item: dict, reg: dict) -> str:
             <ul style="margin:0; padding-left:20px;">{actions}</ul>
         </div>"""
 
+    # English translation of the title, shown beneath the original for
+    # non-English regulators. The official title stays first and unaltered so
+    # it matches the regulator's own site and can be cited internally; the
+    # translation is smaller and italic so it reads as a helper line rather
+    # than competing with the real name.
+    title_en = (ai.get("title_english") or "").strip()
+    translated = ""
+    if title_en and title_en.lower() != item["title"].strip().lower():
+        translated = (
+            f'<p style="margin:2px 0 0 0; color:#6b7280; font-family:{FONT}; '
+            f'font-size:11pt; line-height:1.4; font-style:italic;">{title_en}</p>'
+        )
+
     return f"""
     <div style="margin:0 0 24px 0; padding:20px; background:#fff;
                 border:1px solid #e5e7eb; border-radius:10px; font-family:{FONT};">
-        <h3 style="margin:0 0 6px 0; color:#0f172a; font-family:{FONT};
+        <h3 style="margin:0 0 2px 0; color:#0f172a; font-family:{FONT};
                    font-size:14pt; line-height:1.4; font-weight:bold;">{item['title']}</h3>
-        <p style="margin:0 0 14px 0; color:#6b7280; font-family:{FONT}; font-size:11pt;">
+        {translated}
+        <p style="margin:8px 0 14px 0; color:#6b7280; font-family:{FONT}; font-size:11pt;">
             {date_line}
         </p>
 
