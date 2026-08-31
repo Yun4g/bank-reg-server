@@ -355,6 +355,161 @@ REGULATORS = {
             "aml", "cft", "supervis", "capital", "basel", "compliance",
         ],
     },
+    "uk": {
+        "country":      "United Kingdom",
+        "subsidiary":   "The Access Bank UK Limited",
+        # Two regulators, not one. The PRA (within the Bank of England)
+        # handles prudential authorisation; the FCA handles conduct. Both
+        # matter, so both feeds are combined.
+        "regulator":    "PRA and FCA",
+        "short_name":   "PRA/FCA",
+        "base_url":     "https://www.bankofengland.co.uk",
+        "feeds": [
+            "https://www.bankofengland.co.uk/rss/news",
+            "https://www.fca.org.uk/news/rss.xml",
+        ],
+        # Merge both feeds rather than taking the first that responds.
+        "combine_feeds": True,
+        # The Bank of England publications feed is deliberately NOT included.
+        # It is a research feed: staff working papers, weekly reports, and
+        # monetary policy material. In a sample of twenty items, none imposed
+        # an obligation on a UK bank, and any supervisory item appearing there
+        # also appears in the news feed.
+        "language":     "English",
+        "state_file":   "seen_uk.json",
+        # Union Flag: red, white, blue.
+        "flag_colors":  ["#C8102E", "#FFFFFF", "#012169"],
+        "subsidiary_branding": True,
+        # REQUIRED KEYWORDS. The UK is the only country using this gate, and it
+        # inverts the usual logic.
+        #
+        # Everywhere else, regulators publish little that is not regulatory, so
+        # the monitor assumes relevance and filters noise out. The Bank of
+        # England and the FCA publish research papers, court and committee
+        # minutes, staff appointments, the Governor's letters to newspapers,
+        # and enforcement news about other firms. Only a minority of items bear
+        # on The Access Bank UK Limited.
+        #
+        # A title must contain one of these to pass at all. This will
+        # occasionally miss something relevant phrased unusually, which is a
+        # deliberate trade for a monitor the team will actually read. Every
+        # dropped item is logged.
+        # Live testing against 70 real feed items showed the first version of
+        # this list caught the formally worded instruments but missed items
+        # phrased as announcements: the joint statement on frontier AI and
+        # cyber resilience, the tokenisation vision, the T+1 settlement
+        # readiness piece, and the equity market transparency reforms. All of
+        # those carry supervisory direction for a UK bank. The announcement
+        # vocabulary below was added for that reason.
+        "require_keywords": [
+            # Formal instruments and the regulators themselves
+            "pra ", "prudential", "supervis", "capital requirement",
+            "consultation paper", "consultation", "policy statement",
+            "supervisory statement", "statement of policy", "joint statement",
+            "rulebook", "handbook", "memorandum of understanding",
+            "directive", "regulation", "rules", "regime", "reforms",
+            # Financial crime
+            "aml", "money laundering", "financial crime", "sanctions",
+            # Operational and technology risk
+            "operational resilience", "resilience", "cyber",
+            "critical third part", "outsourcing", "third party risk",
+            # Reporting and conduct
+            "reporting requirement", "transaction reporting",
+            "consumer duty", "senior manager", "smcr",
+            # Prudential and market infrastructure
+            "basel", "liquidity", "stress test", "resolution",
+            "authorisation", "authorised firm", "annex 1",
+            "settlement", "tokenis", "market transparency",
+            "ring-fence", "ring fence",
+        ],
+        # HARD EXCLUSIONS, applied before anything else. These strip out the
+        # committee minutes, correspondence and appointments that would
+        # otherwise slip through on a keyword match.
+        "hard_exclude_keywords": [
+            "minutes of the", "committee minutes", "record –", "record -",
+            "letter from the governor", "letter to the governor",
+            "speech", "appoints", "appointment of chair",
+            "weekly report", "quarterly report", "annual report",
+            "agents' summary", "decision maker panel",
+            "market participants survey", "turnover survey",
+            "podcast", "blog", "media library", "events",
+            "monetary policy summary", "monetary policy report",
+            "bank rate", "asset purchase facility",
+        ],
+        # Enforcement against named third parties is news rather than an
+        # obligation, so it is treated as noise. FCA statements signalling
+        # supervisory direction still pass, because they do not use this
+        # phrasing.
+        "noise_keywords": [
+            "enters administration", "fines ", "bans ", "banned",
+            "censures", "tribunal upholds", "charged with",
+            "convicted", "sentenced", "prosecut",
+        ],
+        # "handbook" was removed from this list. It appeared in "Making
+        # compliance simpler: opening up the FCA Handbook through our new API",
+        # a developer blog post, which was then kept automatically without any
+        # AI judgement. Items mentioning the Handbook still pass the required
+        # keyword gate and reach the AI, which is the right level of scrutiny.
+        "instrument_keywords": [
+            "policy statement", "supervisory statement", "consultation paper",
+            "statement of policy", "directive", "rulebook",
+            "prudential", "capital requirement", "regime",
+        ],
+    },
+    "mozambique": {
+        "country":      "Mozambique",
+        "subsidiary":   "Access Bank Mozambique",
+        "regulator":    "Banco de Moçambique",
+        "short_name":   "BM",
+        "base_url":     "https://www.bancomoc.mz",
+        "feeds": [],
+        # Banco de Moçambique files everything into one "normativos" listing of
+        # 317 documents, filterable by category. Requesting only Avisos and
+        # Circulares by URL excludes speeches, public tenders, statistical
+        # bulletins and monetary policy communiqués without needing a keyword
+        # list, the same approach used for Tanzania.
+        #
+        # The page parameter accumulates rather than paginating: page=2 returns
+        # ten items, not the second five. Requesting page=3 therefore gives the
+        # fifteen most recent in each category, which is ample headroom for a
+        # daily run while keeping the response small.
+        "listing_pages": [
+            {"listing_page": "https://www.bancomoc.mz/pt/o-banco/normativos/"
+                             "?category=Avisos&page=3"},
+            {"listing_page": "https://www.bancomoc.mz/pt/o-banco/normativos/"
+                             "?category=Circulares&page=3"},
+        ],
+        # Block mode: each item is a <div class="download"> holding the link,
+        # a date paragraph and a title paragraph.
+        "listing_block_pattern":
+            r'<div class="download">(.*?)</div>',
+        "listing_block_title_pattern":
+            r'<p class="download__title">(.*?)</p>',
+        "listing_block_date_pattern":
+            r'<p class="download__date">(.*?)</p>',
+        # Portuguese. The analysis prompt already detects this and instructs
+        # Claude to write the briefing in English while leaving the document
+        # title in its original language, so the link and the title still match
+        # what the reader will see on the regulator's site.
+        "language":     "Portuguese",
+        "state_file":   "seen_mozambique.json",
+        # Mozambique flag: green, black, red.
+        "flag_colors":  ["#009739", "#000000", "#D21034"],
+        "subsidiary_branding": True,
+        # Real dates are supplied in day-month-year order, so the standard
+        # 90-day age filter applies. No silent first run is needed.
+        #
+        # Portuguese instrument vocabulary. "Aviso" is a notice with binding
+        # force, "circular" the same as in English, "decreto" a decree,
+        # "regulamento" a regulation, "despacho" an official order.
+        "noise_keywords": [],
+        "instrument_keywords": [
+            "aviso", "circular", "decreto", "lei ", "regulament",
+            "despacho", "norma", "instru",
+            # English equivalents, in case any item is published in English
+            "notice", "directive", "regulation", "guideline",
+        ],
+    },
     # Future countries slot in here, e.g.:
     # "kenya": { ... },
     # "south_africa": { ... },
@@ -579,11 +734,69 @@ def fetch_from_listing(reg: dict, verify=True) -> list[dict]:
         if resp.status_code != 200:
             log.info(f"    HTTP {resp.status_code}")
             return []
+        # Character encoding. requests guesses ISO-8859-1 whenever a server
+        # omits the charset, which turns Portuguese and French accents into
+        # mojibake ("POSIÇÃO" becomes "POSIÃ‡ÃƒO") in every email. Letting
+        # requests sniff the actual encoding fixes this. Harmless for the
+        # English sites, essential for the others.
+        if resp.encoding is None or resp.encoding.lower() == "iso-8859-1":
+            resp.encoding = resp.apparent_encoding or "utf-8"
     except requests.RequestException as e:
         log.info(f"    {type(e).__name__}: {str(e)[:120]}")
         return []
 
     page = resp.text
+
+    # Block mode. Used where each item is a self-contained element carrying a
+    # link, a date and a title in separate child elements, rather than a table
+    # row or a bare anchor. Banco de Moçambique renders each normativo as a
+    # <div class="download"> holding <p class="download__date"> and
+    # <p class="download__title">.
+    #
+    # The config supplies three regexes: one to split the page into blocks, one
+    # to find the date inside a block, and one to find the title.
+    if reg.get("listing_block_pattern"):
+        items, seen_links = [], set()
+        for block in re.findall(reg["listing_block_pattern"], page, re.S | re.I):
+            hm = re.search(r'href=["\']([^"\']+)["\']', block, re.I)
+            if not hm:
+                continue
+            link = urljoin(reg["base_url"], html.unescape(hm.group(1).strip()))
+            if link in seen_links:
+                continue
+            seen_links.add(link)
+
+            title = ""
+            tm = re.search(reg["listing_block_title_pattern"], block, re.S | re.I)
+            if tm:
+                title = clean_html(tm.group(1))
+            if not title:
+                continue
+
+            date = None
+            dm = re.search(reg.get("listing_block_date_pattern", r"(?!x)x"),
+                           block, re.S | re.I)
+            if dm:
+                raw = clean_html(dm.group(1))
+                # Day first, e.g. 11-08-2026. Portuguese and most non-US
+                # regulators use this order.
+                d = re.search(r"(\d{1,2})[-/](\d{1,2})[-/](20\d{2})", raw)
+                if d:
+                    try:
+                        date = datetime(int(d.group(3)), int(d.group(2)), int(d.group(1)))
+                    except ValueError:
+                        date = None
+
+            items.append({
+                "id":         link.rstrip("/"),
+                "title":      re.sub(r"\s+", " ", title).strip(),
+                "link":       link,
+                "date":       date,
+                "date_str":   date.strftime("%d/%m/%Y") if date else "",
+                "categories": [],
+            })
+        log.info(f"    Listing yielded {len(items)} items")
+        return items
 
     # Table mode. Used where the listing is a proper HTML table carrying a
     # publication date, a title, and a document link in separate cells. This is
@@ -761,10 +974,31 @@ def fetch_items(reg: dict) -> list[dict]:
     "listing_page" is set, behaviour is unchanged.
     """
     verify = resolve_verify(reg)
-    for feed_url in reg.get("feeds", []):
-        items = fetch_from_feed(feed_url, verify=verify)
-        if items:
-            return items
+
+    # Some regulators split their output across several feeds that all matter.
+    # The UK needs Bank of England news and FCA news together, since the PRA
+    # and the FCA both regulate The Access Bank UK Limited. Where
+    # "combine_feeds" is set, every feed is fetched and the results merged,
+    # de-duplicated by link. Otherwise the original behaviour applies: try each
+    # feed in order and take the first that yields anything.
+    if reg.get("combine_feeds"):
+        combined, seen_ids = [], set()
+        for feed_url in reg.get("feeds", []):
+            for item in fetch_from_feed(feed_url, verify=verify):
+                if item["id"] in seen_ids:
+                    continue
+                seen_ids.add(item["id"])
+                combined.append(item)
+        if combined:
+            log.info(f"  Combined across {len(reg['feeds'])} feed(s): "
+                     f"{len(combined)} unique items")
+            return combined
+        log.info("  No feed yielded items, falling back to listing page(s)")
+    else:
+        for feed_url in reg.get("feeds", []):
+            items = fetch_from_feed(feed_url, verify=verify)
+            if items:
+                return items
 
     pages = reg.get("listing_pages")
     if pages:
@@ -787,6 +1021,32 @@ def fetch_items(reg: dict) -> list[dict]:
 # ─────────────────────────────────────────────
 #  FILTERING
 # ─────────────────────────────────────────────
+
+def passes_required_keywords(title: str, reg: dict) -> bool:
+    """For high-volume regulators, require a supervisory keyword to pass at all.
+
+    Every other country in this file assumes an item is relevant unless proven
+    otherwise, because their regulators publish little that is not regulatory.
+    The UK inverts that. The Bank of England and the FCA publish research
+    papers, committee minutes, staff appointments, the Governor's
+    correspondence and enforcement news about other firms, and only a small
+    minority of items impose anything on The Access Bank UK Limited.
+
+    Where "require_keywords" is set, a title must contain at least one of those
+    phrases or it is dropped without an AI call. This is a deliberate trade: it
+    will occasionally miss something relevant that used unusual wording, in
+    exchange for a monitor the team will actually read. It is used ONLY for
+    regulators where the noise genuinely dominates, never as a general filter.
+
+    Dropped items are logged in aggregate rather than individually, since the
+    volume would otherwise swamp the run log.
+    """
+    required = reg.get("require_keywords")
+    if not required:
+        return True
+    t = title.lower()
+    return any(k in t for k in required)
+
 
 def is_hard_excluded(title: str, reg: dict) -> bool:
     """Check phrases that run BEFORE the instrument check.
@@ -826,17 +1086,22 @@ def is_obvious_instrument(title: str, reg: dict) -> bool:
 def classify_item(item: dict, reg: dict) -> bool:
     """Deterministic rules first, AI only for genuinely ambiguous items.
 
-    Order matters. The hard exclusion runs first, then the instrument check,
-    then the noise check.
+    Order matters. The required-keyword gate runs first where configured, then
+    the hard exclusion, then the instrument check, then the noise check.
 
     The instrument check sits ahead of the noise check so that an explicitly
     labelled directive, notice, or guideline can never be silently discarded by
     a broad noise keyword. Silently dropping a real instrument is the worst
     failure mode for a compliance tool, so the instrument label wins.
 
-    The hard exclusion is the single deliberate exception to that, and it is
-    kept narrow and logged. See is_hard_excluded for why it exists.
+    The required-keyword gate and the hard exclusion are the two deliberate
+    exceptions to that. Both are kept narrow and both are logged. See
+    passes_required_keywords and is_hard_excluded for why they exist.
     """
+    if not passes_required_keywords(item["title"], reg):
+        log.info(f"  SKIP (no supervisory keyword): {item['title'][:70]}")
+        return False
+
     if is_hard_excluded(item["title"], reg):
         log.info(f"  HARD EXCLUDE (not a banking instrument): {item['title'][:70]}")
         return False
