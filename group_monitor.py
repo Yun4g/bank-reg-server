@@ -61,7 +61,7 @@ import certifi
 import requests
 from datetime import datetime
 from email.utils import parsedate_to_datetime
-from urllib.parse import urlparse, urljoin
+from urllib.parse import urlparse, urljoin, quote
 
 try:
     from pypdf import PdfReader
@@ -903,6 +903,44 @@ REGULATORS = {
             "décision", "decision", "circulaire",
         ],
     },
+    "angola": {
+        "country":      "Angola",
+        "subsidiary":   "Access Bank Angola S.A.",
+        "regulator":    "Banco Nacional de Angola",
+        "short_name":   "BNA",
+        "base_url":     "https://www.bna.ao",
+        # The BNA site is built in the browser on top of a SharePoint search
+        # service. The "Normas" list (Avisos, Directivas, Instrutivos) is read
+        # straight from that service, newest first, with real publication
+        # dates. Each document is served by the site's own file service from
+        # its file name.
+        "json_sources": [
+            {"url": "https://www.bna.ao/service/rest/generic/sharepoint/v2/search",
+             "post_body": {"url": "Normas", "parameters": {
+                 "$top": 30, "$orderby": "DataDePublicacao desc",
+                 "$filter": "Visualizar eq 1 and Idioma eq 'Português'",
+                 "$select": "*,FileLeafRef"}},
+             "title_template": "{Title}: {Assunto}",
+             "link_template": "https://www.bna.ao/service/rest/file/getImg/v2?url=Normas/{FileLeafRef}",
+             "date": "DataDePublicacao",
+             "categories": "Instrumento"},
+        ],
+        "feeds":        [],
+        "language":     "Portuguese",
+        "state_file":   "seen_angola.json",
+        # Angola flag: red, black, yellow.
+        "flag_colors":  ["#CC092F", "#000000", "#FFCB00"],
+        "subsidiary_branding": True,
+        "read_scanned": True,
+        # Several norms fall inside the 90-day window today. The first run
+        # records them silently.
+        "silent_first_run": True,
+        "noise_keywords": [],
+        "instrument_keywords": [
+            "aviso", "directiva", "diretiva", "instrutivo", "lei ", "decreto",
+            "regulamento", "circular",
+        ],
+    },
     # Future countries slot in here, e.g.:
     # "kenya": { ... },
     # "south_africa": { ... },
@@ -934,6 +972,7 @@ SUBSIDIARY_MAILBOXES = {
     "sierraleone": "",
     "gambia":     "",
     "cameroon":   "",
+    "angola":     "",
 }
 
 CONFIG = {
@@ -1434,6 +1473,12 @@ def parse_any_date(value):
         return None
 
 
+class _Blank(dict):
+    """A field missing from a record fills a template with nothing, not an error."""
+    def __missing__(self, key):
+        return ""
+
+
 def fetch_from_json(reg: dict, src: dict, verify=True) -> list[dict]:
     """Read one JSON data feed, the same feed the regulator's own website uses.
 
@@ -1451,8 +1496,16 @@ def fetch_from_json(reg: dict, src: dict, verify=True) -> list[dict]:
     url = src["url"]
     log.info(f"  Trying JSON feed: {url[:95]}")
     try:
-        r = requests.get(url, headers={**HEADERS, "Accept": "application/json"},
-                         timeout=40, verify=verify)
+        if src.get("post_body"):
+            # Some feeds are search services that take the query in the body
+            # of a POST request (Banco Nacional de Angola).
+            r = requests.post(url, json=src["post_body"], timeout=40, verify=verify,
+                              headers={**HEADERS, "Accept": "application/json",
+                                       "Origin": reg["base_url"],
+                                       "Referer": reg["base_url"] + "/"})
+        else:
+            r = requests.get(url, headers={**HEADERS, "Accept": "application/json"},
+                             timeout=40, verify=verify)
         r.raise_for_status()
         data = r.json()
     except Exception as e:
@@ -1483,8 +1536,20 @@ def fetch_from_json(reg: dict, src: dict, verify=True) -> list[dict]:
     excl = [x.lower() for x in src.get("exclude_categories", [])]
     items = []
     for rec in records:
-        title = clean_html(str(rec.get(src["title"]) or "")).strip()
-        link = str(rec.get(src["link"]) or "").strip()
+        if src.get("title_template"):
+            # Built from several fields, e.g. "{Title}: {Assunto}".
+            title = src["title_template"].format_map(_Blank(
+                {k: clean_html(str(v or "")).strip() for k, v in rec.items()})).strip(" :")
+        else:
+            title = clean_html(str(rec.get(src["title"]) or "")).strip()
+        if src.get("link_template"):
+            # Built from fields, each made safe for a web address.
+            link = src["link_template"].format_map(_Blank(
+                {k: quote(str(v or "")) for k, v in rec.items()}))
+            if "{" in src["link_template"] and link.endswith("="):
+                link = ""
+        else:
+            link = str(rec.get(src["link"]) or "").strip()
         if not title or not link:
             continue
         link = urljoin(src.get("link_base", reg["base_url"]), link)
