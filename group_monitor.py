@@ -669,6 +669,137 @@ REGULATORS = {
             "notice", "regulation", "guideline",
         ],
     },
+    "southafrica": {
+        "country":      "South Africa",
+        "subsidiary":   "Access Bank (South Africa) Limited",
+        "regulator":    "South African Reserve Bank (Prudential Authority)",
+        "short_name":   "PA",
+        "base_url":     "https://www.resbank.co.za",
+        # The SARB site is built in the browser from a search feed. That feed
+        # is read directly here: no browser needed, and it carries real
+        # publication dates, so the standard 90-day age filter applies.
+        "json_sources": [
+            {   # Everything the Prudential Authority publishes.
+                "url": "https://www.resbank.co.za/bin/sarb/solr/searchForPublication"
+                       "?operator=none&tagsListAuthored=SARB%3APublications%2Fprudential-authority"
+                       "&childTagSelected=&parentTag=&rows=25&start=0&year=&sort=publishDate_desc",
+                "list_key": "solrDocumentList",
+                "title": "title", "link": "url", "date": "publishDate",
+                "categories": "categories",
+                # Insurer-only material: Access Bank South Africa is a bank.
+                "exclude_categories": ["insurance sector data", "pa post insurance",
+                                       "pa insurers", "pa statistics", "selected trends"],
+            },
+            {   # SARB circulars, mainly Exchange Control, which bind banks as
+                # authorised dealers.
+                "url": "https://www.resbank.co.za/bin/sarb/solr/searchForPublication"
+                       "?operator=none&tagsListAuthored=SARB%3APublications%2Fcirculars"
+                       "&childTagSelected=&parentTag=&rows=25&start=0&year=&sort=publishDate_desc",
+                "list_key": "solrDocumentList",
+                "title": "title", "link": "url", "date": "publishDate",
+                "categories": "categories",
+            },
+        ],
+        "feeds":        [],
+        "language":     "English",
+        "state_file":   "seen_southafrica.json",
+        # South Africa flag: green, gold, red.
+        "flag_colors":  ["#007749", "#FFB81C", "#DE3831"],
+        "subsidiary_branding": True,
+        # The feed holds a back catalogue with real dates, and 14 items fall
+        # inside the 90-day window today. The first run records them silently
+        # so go-live does not open with a bulk review email.
+        "silent_first_run": True,
+        # Sanctions and notices aimed at insurers, not banks.
+        "hard_exclude_keywords": ["assurance limited", "insurance limited",
+                                  "life limited", "life (pty)", "microinsurance", "insurer"],
+        "noise_keywords": [
+            "risk free rate", "equity symmetric", "banking sector trends",
+            "speech", "address by", "annual report", "survey",
+        ],
+        "instrument_keywords": [
+            "circular", "directive", "guidance note", "prudential standard",
+            "joint standard", "communication", "notice", "sanction",
+            "regulation", "exchange control",
+        ],
+    },
+    "rwanda": {
+        "country":      "Rwanda",
+        "subsidiary":   "Access Bank (Rwanda) Plc",
+        "regulator":    "National Bank of Rwanda",
+        "short_name":   "BNR",
+        "base_url":     "https://www.bnr.rw",
+        # The BNR site is built in the browser. Each section loads its document
+        # list from its own small JSON feed, read directly here. Every record
+        # links straight to the PDF.
+        "json_sources": [
+            {"url": "https://www.bnr.rw/banking_laws",            # Banking laws and regulations
+             "title": "name", "link": "file", "date": "date_last_modified"},
+            {"url": "https://www.bnr.rw/regulatoryframeworks",    # Regulatory frameworks and guidelines
+             "title": "name", "link": "file", "date": "date_last_modified"},
+            {"url": "https://www.bnr.rw/regulatory_digest_laws",  # Regulatory digest and consultations
+             "title": "name", "link": "file", "date": "date_last_modified"},
+        ],
+        "feeds":        [],
+        "language":     "English",
+        "state_file":   "seen_rwanda.json",
+        # Rwanda flag: blue, yellow, green.
+        "flag_colors":  ["#00A1DE", "#FAD201", "#20603D"],
+        "subsidiary_branding": True,
+        "read_scanned": True,
+        # BNR gazette texts are trilingual: Kinyarwanda first, then English
+        # and French. The usual 20,000 character cap stops inside the
+        # Kinyarwanda section, so the English text is read in full here.
+        "max_pdf_chars": 60000,
+        # Dates are "last modified", and the feeds hold the full back
+        # catalogue (79 items), so the first run records everything silently.
+        "silent_first_run": True,
+        # Rules for other sectors. Access Bank Rwanda is a commercial bank.
+        "hard_exclude_keywords": ["insurers", "insurance business", "insurance sector",
+                                  "pension", "microfinance", "dtmi"],
+        "noise_keywords": [],
+        "instrument_keywords": [
+            "regulation", "directive", "guideline", "instruction", "circular",
+            "law n", "law no", "notice",
+        ],
+    },
+    "zambia": {
+        "country":      "Zambia",
+        "subsidiary":   "Access Bank Zambia Limited",
+        "regulator":    "Bank of Zambia",
+        "short_name":   "BoZ",
+        "base_url":     "https://www.boz.zm",
+        # The BoZ site is built in the browser on Drupal. Its regulatory
+        # framework (Acts, Regulations, Directives, Guidelines, Circulars,
+        # Orders) is read straight from Drupal's JSON:API, newest first, with
+        # the PDF joined in from the file records.
+        "json_sources": [
+            {"url": "https://www.boz.zm/jsonapi/node/regulatory_framework"
+                    "?sort=-created&page[limit]=30&include=field_regulatory_file",
+             "jsonapi": True, "file_relationship": "field_regulatory_file",
+             # "created" is when BoZ put it on the site, which is what tells
+             # us it is new. The document's own date can be years older.
+             "title": "title", "link": "_file_url", "date": "created"},
+        ],
+        "feeds":        [],
+        "language":     "English",
+        "state_file":   "seen_zambia.json",
+        # Zambia flag: green, red, black.
+        "flag_colors":  ["#198A00", "#DE2010", "#000000"],
+        "subsidiary_branding": True,
+        "read_scanned": True,
+        # Seven items fall inside the 90-day window today, which would trip the
+        # bulk review email. The first run records them silently.
+        "silent_first_run": True,
+        "hard_exclude_keywords": ["decision tree"],
+        "noise_keywords": [],
+        # Kept to whole phrases: a bare "act" or "order" would match
+        # "impact" or "border".
+        "instrument_keywords": [
+            "circular", "directive", "regulation", "guideline", "rules",
+            "order no", "statutory instrument", "framework",
+        ],
+    },
     # Future countries slot in here, e.g.:
     # "kenya": { ... },
     # "south_africa": { ... },
@@ -694,6 +825,9 @@ SUBSIDIARY_MAILBOXES = {
     "mozambique": "",
     "drc":        "",
     "guinea":     "",
+    "southafrica": "",
+    "rwanda":     "",
+    "zambia":     "",
 }
 
 CONFIG = {
@@ -1168,6 +1302,98 @@ def fetch_from_listing(reg: dict, verify=True) -> list[dict]:
     return items
 
 
+def parse_any_date(value):
+    """Parse the date formats seen in regulator JSON feeds. Returns None if unknown."""
+    if not value:
+        return None
+    v = str(value).strip()
+    m = re.search(r'datetime="([^"]+)"', v)          # Drupal wraps dates in <time>
+    if m:
+        v = m.group(1)
+    for fmt in ("%b %d, %Y, %I:%M:%S %p",            # SARB: Oct 1, 2026, 2:00:00 AM
+                "%Y-%m-%dT%H:%M:%S.%fZ",            # BNR: 2026-08-26T22:00:00.000Z
+                "%Y-%m-%dT%H:%M:%SZ",
+                "%Y-%m-%d"):
+        try:
+            return datetime.strptime(v, fmt)
+        except ValueError:
+            pass
+    try:
+        return datetime.fromisoformat(v).replace(tzinfo=None)
+    except ValueError:
+        return None
+
+
+def fetch_from_json(reg: dict, src: dict, verify=True) -> list[dict]:
+    """Read one JSON data feed, the same feed the regulator's own website uses.
+
+    Several regulator sites (South Africa, Rwanda, Zambia) send an empty page
+    and build the content in the browser from a JSON feed. Reading that feed
+    directly gives clean titles, links and dates, with no browser needed.
+
+    Each source maps the feed's own field names onto ours:
+      url         the feed address
+      list_key    where the list sits in the response (omit if the response IS the list)
+      title, link, date, categories   field names in each record
+      link_base   prefix for relative links
+      exclude_categories   drop records whose categories contain any of these
+    """
+    url = src["url"]
+    log.info(f"  Trying JSON feed: {url[:95]}")
+    try:
+        r = requests.get(url, headers={**HEADERS, "Accept": "application/json"},
+                         timeout=40, verify=verify)
+        r.raise_for_status()
+        data = r.json()
+    except Exception as e:
+        log.info(f"    JSON feed failed: {type(e).__name__}: {str(e)[:120]}")
+        return []
+
+    if src.get("jsonapi"):
+        # Drupal JSON:API (Zambia). Records sit under "data" with their fields
+        # in "attributes"; the document itself is a separate file record in
+        # "included", joined through the named relationship.
+        files = {f["id"]: (f.get("attributes", {}).get("uri") or {}).get("url", "")
+                 for f in data.get("included", []) if isinstance(f, dict)}
+        flat = []
+        for rec in data.get("data", []):
+            attrs = dict(rec.get("attributes", {}))
+            rel = (rec.get("relationships", {}).get(src["file_relationship"], {}) or {}).get("data")
+            if isinstance(rel, list):
+                rel = rel[0] if rel else None
+            attrs["_file_url"] = files.get(rel["id"], "") if isinstance(rel, dict) else ""
+            flat.append(attrs)
+        data = flat
+
+    records = data.get(src["list_key"], []) if src.get("list_key") else data
+    if not isinstance(records, list):
+        log.info("    JSON feed returned no list")
+        return []
+
+    excl = [x.lower() for x in src.get("exclude_categories", [])]
+    items = []
+    for rec in records:
+        title = clean_html(str(rec.get(src["title"]) or "")).strip()
+        link = str(rec.get(src["link"]) or "").strip()
+        if not title or not link:
+            continue
+        link = urljoin(src.get("link_base", reg["base_url"]), link)
+        cats_raw = str(rec.get(src.get("categories", ""), "") or "")
+        if excl and any(x in cats_raw.lower() for x in excl):
+            continue
+        date = parse_any_date(rec.get(src.get("date", "")))
+        items.append({
+            "id":         link.rstrip("/"),
+            "title":      re.sub(r"\s+", " ", title).strip(),
+            "link":       link,
+            "date":       date,
+            "date_str":   date.strftime("%d/%m/%Y") if date else "",
+            "categories": [c.strip() for c in re.split(r"[|>]", cats_raw) if c.strip()],
+        })
+    log.info(f"    JSON feed yielded {len(items)} items")
+    return items
+
+
 def fetch_items(reg: dict) -> list[dict]:
     """Try each configured feed in order, then fall back to the listing page(s).
 
@@ -1178,6 +1404,18 @@ def fetch_items(reg: dict) -> list[dict]:
     "listing_page" is set, behaviour is unchanged.
     """
     verify = resolve_verify(reg)
+
+    if reg.get("json_sources"):
+        combined, seen_ids = [], set()
+        for src in reg["json_sources"]:
+            for item in fetch_from_json(reg, src, verify=verify):
+                if item["id"] in seen_ids:
+                    continue
+                seen_ids.add(item["id"])
+                combined.append(item)
+        log.info(f"  Combined across {len(reg['json_sources'])} JSON feed(s): "
+                 f"{len(combined)} unique items")
+        return combined
 
     # Some regulators split their output across several feeds that all matter.
     # The UK needs Bank of England news and FCA news together, since the PRA
@@ -1475,7 +1713,7 @@ def get_content(item: dict, reg: dict) -> dict:
             reader = PdfReader(io.BytesIO(r.content))
             txt = "\n".join((p.extract_text() or "") for p in reader.pages).strip()
             if len(txt) >= 150:
-                return txt[:CONFIG["max_pdf_chars"]], []
+                return txt[:reg.get("max_pdf_chars", CONFIG["max_pdf_chars"])], []
 
             log.info("  PDF appears scanned (no extractable text layer)")
             if not reg.get("read_scanned"):
