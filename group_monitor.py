@@ -800,6 +800,109 @@ REGULATORS = {
             "order no", "statutory instrument", "framework",
         ],
     },
+    "sierraleone": {
+        "country":      "Sierra Leone",
+        "subsidiary":   "Access Bank Sierra Leone Limited",
+        "regulator":    "Bank of Sierra Leone",
+        "short_name":   "BSL",
+        # The bare domain. www.bsl.gov.sl does not resolve.
+        "base_url":     "https://bsl.gov.sl/",
+        "feeds":        [],
+        # A static site with no dates anywhere. New directives, guidelines and
+        # notices appear as new PDF links on these pages, so the seen list does
+        # the work and the first run is silent.
+        "listing_pages": [
+            {"listing_page": "https://bsl.gov.sl/"},
+            {"listing_page": "https://bsl.gov.sl/Banking_Supervision.html"},
+            {"listing_page": "https://bsl.gov.sl/Archive.html"},
+        ],
+        "listing_anchor_pattern": r'<a\b[^>]*href=["\']([^"\']+\.pdf)["\'][^>]*>(.*?)</a>',
+        "silent_first_run": True,
+        "read_scanned": True,
+        "language":     "English",
+        "state_file":   "seen_sierraleone.json",
+        # Sierra Leone flag: green, white, blue.
+        "flag_colors":  ["#1EB53A", "#FFFFFF", "#0072C6"],
+        "subsidiary_branding": True,
+        # The homepage mixes rules with tenders, calendars and reports.
+        "hard_exclude_keywords": [
+            "bidding doc", "procurement", "expression of interest", "reoi",
+            "supply and installation", "supply of", "lot 1", "lot 2", "tender",
+            "request for proposal", "rfp", "auction calendar", "mpc calendar",
+            "annual report", "monetary policy report", "monetary policy statement",
+            "organogram", "managing directors", "heads of commercial banks",
+            "security features", "mapping report", "frequently asked", "faq",
+            "template", "questionnaire", "assessment criteria",
+            "financial stability report", "new generation currency",
+        ],
+        "noise_keywords": ["press release", "speech", "statement by"],
+        "instrument_keywords": [
+            "directive", "guideline", "regulation", "circular", "notice",
+            "framework", "act ", "policy",
+        ],
+    },
+    "gambia": {
+        "country":      "The Gambia",
+        "subsidiary":   "Access Bank (Gambia) Limited",
+        "regulator":    "Central Bank of The Gambia",
+        "short_name":   "CBG",
+        "base_url":     "https://www.cbg.gm",
+        "feeds":        [],
+        # Laws, guidelines and directives for banks sit on the Banking
+        # Supervision page with no dates. New uploads appear as new download
+        # links. The news page was rejected: it is ceremonial.
+        "listing_page": "https://www.cbg.gm/banking-supervision",
+        # Each link holds the title, then a description and file size in
+        # nested divs. Only the text before the first div is the title.
+        "listing_anchor_pattern":
+            r'<a class="brochure download" href="(/downloads-file/[^"]+)"[^>]*>'
+            r'(?:\s*<span[^>]*></span>)?(.*?)<div',
+        "silent_first_run": True,
+        "read_scanned": True,
+        "language":     "English",
+        "state_file":   "seen_gambia.json",
+        # Gambia flag: red, blue, green.
+        "flag_colors":  ["#CE1126", "#0C1C8C", "#3A7728"],
+        "subsidiary_branding": True,
+        "noise_keywords": [],
+        "instrument_keywords": [
+            "guideline", "directive", "regulation", "act,", "act ", "circular",
+            "notice", "manual",
+        ],
+    },
+    "cameroon": {
+        "country":      "Cameroon",
+        "subsidiary":   "Access Bank Cameroon PLC",
+        "regulator":    "Commission Bancaire de l'Afrique Centrale (COBAC)",
+        "short_name":   "COBAC",
+        "base_url":     "https://www.beac.int",
+        "feeds":        [],
+        # COBAC publishes through the BEAC website, which adds new rules late
+        # and irregularly: a December 2024 regulation went up in February 2025,
+        # and R-2025/02 on minimum capital is not posted at all yet. This
+        # monitor catches what BEAC posts, whenever it posts it. It cannot
+        # catch what BEAC never posts.
+        "listing_pages": [
+            {"listing_page": "https://www.beac.int/supervision-bancaire/reglements-de-cobac/"},
+            {"listing_page": "https://www.beac.int/supervision-bancaire/instructions-de-cobac/"},
+        ],
+        # Only links inside the document tables. The sidebar repeats a few
+        # old documents on every page and is ignored.
+        "listing_anchor_pattern":
+            r'<td>\s*<a href="([^"]+\.pdf)" title="T[^"]*">(.*?)</a>',
+        "silent_first_run": True,
+        "read_scanned": True,
+        "language":     "French",
+        "state_file":   "seen_cameroon.json",
+        # Cameroon flag: green, red, yellow.
+        "flag_colors":  ["#007A5E", "#CE1126", "#FCD116"],
+        "subsidiary_branding": True,
+        "noise_keywords": ["rapport annuel", "communiqué de presse", "communique de presse"],
+        "instrument_keywords": [
+            "règlement", "reglement", "instruction", "lettre circulaire",
+            "décision", "decision", "circulaire",
+        ],
+    },
     # Future countries slot in here, e.g.:
     # "kenya": { ... },
     # "south_africa": { ... },
@@ -828,6 +931,9 @@ SUBSIDIARY_MAILBOXES = {
     "southafrica": "",
     "rwanda":     "",
     "zambia":     "",
+    "sierraleone": "",
+    "gambia":     "",
+    "cameroon":   "",
 }
 
 CONFIG = {
@@ -1263,6 +1369,10 @@ def fetch_from_listing(reg: dict, verify=True) -> list[dict]:
             seen_links.add(link)
 
             title = clean_html(text)
+            # Generic link text tells the reader nothing, so use the filename.
+            if title.lower().strip(" .:") in ("read more", "click here", "here",
+                                               "download", "view", "more"):
+                title = ""
             if not title:
                 # Fall back to the filename, stripping the leading numeric file
                 # ID and the extension.
@@ -1738,6 +1848,17 @@ def get_content(item: dict, reg: dict) -> dict:
         page = r.text
     except requests.RequestException as e:
         log.error(f"  Page fetch failed: {str(e)[:110]}")
+        return result
+
+    # Some sites serve documents from addresses with no .pdf ending (Central
+    # Bank of The Gambia uses /downloads-file/<id>). If what came back is a
+    # PDF, read it as one rather than as a web page.
+    if r.content[:5] == b"%PDF-":
+        txt, imgs = extract_pdf(item["link"])
+        if txt:
+            return {"text": txt, "source": "pdf", "images": []}
+        if imgs:
+            return {"text": "", "source": "scan", "images": imgs}
         return result
 
     pdf_url = find_pdf_in_page(page, reg["base_url"], reg)

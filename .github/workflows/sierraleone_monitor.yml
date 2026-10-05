@@ -1,0 +1,49 @@
+name: Sierra Leone Regulatory Monitor
+
+on:
+  schedule:
+    - cron: "0 17 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: sierraleone-monitor
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Restore seen items cache
+        uses: actions/cache/restore@v4
+        with:
+          path: seen_sierraleone.json
+          key: seen-sierraleone-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            seen-sierraleone-${{ runner.os }}-
+
+      - name: Run monitor
+        env:
+          REGULATOR: sierraleone
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          POWER_AUTOMATE_URL: ${{ secrets.POWER_AUTOMATE_URL }}
+          GROUP_RECIPIENTS: ${{ secrets.GROUP_RECIPIENTS }}
+          TEST_MODE: "false"
+        run: python group_monitor.py
+
+      - name: Save seen items cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: seen_sierraleone.json
+          key: seen-sierraleone-${{ runner.os }}-${{ github.run_id }}
