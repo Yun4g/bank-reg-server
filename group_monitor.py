@@ -53,6 +53,7 @@ import os
 import io
 import re
 import json
+import base64
 import html
 import logging
 import tempfile
@@ -117,6 +118,33 @@ REGULATORS = {
         # loudly without corrupting state, so nothing is lost. If that
         # happens, re-run the diagnostic and replace this file.
         "ca_bundle": os.path.join("certs", "bog_intermediate.pem"),
+        # HARD EXCLUSIONS, applied before the instrument check.
+        #
+        # Bank of Ghana titles its procurement adverts "Notice", exactly as it
+        # titles genuine directives, so the instrument check keeps them and the
+        # noise list never gets a chance to run. Two arrived in four weeks:
+        # banknote banding machines, then letterhead paper.
+        #
+        # Every phrase below is procurement vocabulary that could not appear in
+        # the title of an instrument imposing obligations on a bank. Nothing
+        # broader belongs here. In particular never add "supply" alone, which
+        # would catch "supply of credit" and similar, nor "tender", which
+        # appears in "tender of legal currency".
+        #
+        # Scam alerts are deliberately NOT excluded. They impose no obligation
+        # on Access Bank Ghana, but they carry read-across value for fraud and
+        # financial crime teams.
+        #
+        # Every exclusion is logged by title, so a wrong drop is visible in the
+        # run log rather than disappearing silently.
+        "hard_exclude_keywords": [
+            "competitive tendering",
+            "invitation to bid", "invitation for bid",
+            "expression of interest",
+            "request for proposal", "request for quotation",
+            "procurement and supply", "procurement of",
+            "prequalification", "pre-qualification",
+        ],
         # Routine, high-volume publications that are NOT regulatory circulars.
         # Bank of Ghana posts gold coin pricing almost daily.
         # IMPORTANT: keep these phrases specific. A bare word like "pricing"
@@ -226,6 +254,8 @@ REGULATORS = {
         # Botswana flag: light blue, black, white.
         "flag_colors":  ["#75AADB", "#000000", "#FFFFFF"],
         "subsidiary_branding": True,
+        # Several archived circulars on this site are scanned images.
+        "read_scanned": True,
         # Real ISO publication dates are supplied on the press releases page,
         # so the standard 90-day age filter applies. No silent first run and no
         # year filter are needed here, unlike Kenya.
@@ -516,6 +546,129 @@ REGULATORS = {
             "notice", "directive", "regulation", "guideline",
         ],
     },
+    "drc": {
+        "country":      "Democratic Republic of Congo",
+        "subsidiary":   "Access Bank D.R. Congo",
+        "regulator":    "Banque Centrale du Congo",
+        "short_name":   "BCC",
+        "base_url":     "https://www.bcc.cd",
+        # The site publishes an RSS feed at /feed.xml, but it carries the
+        # Governor's engagements, staff decorations, recruitment adverts and
+        # videos rather than regulatory instruments. The regulatory texts live
+        # in the listing pages below instead.
+        "feeds": [],
+        # BCC issues "instructions" to banks; that is its equivalent of a
+        # circular. Two audiences matter for Access Bank D.R. Congo: the banks
+        # listing, and the factoring listing which carries instructions
+        # applying to credit institutions engaged in that business.
+        "listing_pages": [
+            {"listing_page": "https://www.bcc.cd/intermediaires-financiers/"
+                             "reglementation/textes-reglementaires/banques"},
+            {"listing_page": "https://www.bcc.cd/intermediaires-financiers/"
+                             "reglementation/textes-reglementaires/affacturage"},
+        ],
+        # A Next.js site, but the listing pages render real HTML: each item is
+        # an anchor wrapping an <article>, with the reference in an <h3> and
+        # the subject in a separate uppercase line above it.
+        "listing_block_pattern":
+            r'<a[^>]+href="(/intermediaires-financiers/reglementation/'
+            r'textes-reglementaires/[a-z0-9\-]+/[a-z0-9\-]+)"[^>]*>(.*?)</article>',
+        "listing_block_title_pattern": r"<h3[^>]*>(.*?)</h3>",
+        # Titles are bare references like "INSTRUCTION N°63", which tell a
+        # reader nothing on their own. The subject line sits in the div above
+        # the heading and is appended, giving
+        # "INSTRUCTION N°63: Relative au gouvernement d'entreprise".
+        "listing_block_subject_pattern":
+            r'<div class="truncate[^"]*"[^>]*>(.*?)</div>',
+        "language":     "French",
+        "state_file":   "seen_drc.json",
+        # DR Congo flag: sky blue, red, yellow.
+        "flag_colors":  ["#007FFF", "#CE1021", "#F7D618"],
+        "subsidiary_branding": True,
+        # No publication date appears on the listing, and reading one would
+        # mean fetching all 31 detail pages on every run. So the seen list does
+        # the work, and the first run is silent to avoid emailing the entire
+        # back catalogue of instructions at go-live.
+        #
+        # The listing is ordered newest first (Instruction 63, 62, 61, 60),
+        # which means genuinely new instructions appear at the top and are
+        # caught on the run after they are published.
+        "silent_first_run": True,
+        # The page around each instruction is an exchange rate ticker, never
+        # the instruction itself, so page text must not be used as a fallback.
+        "no_page_fallback": True,
+        # Every document tested on this site is a scanned image with no text
+        # layer, so pages are rendered and read as images. Without this the
+        # monitor could only ever report that a document exists.
+        "read_scanned": True,
+        # French instrument vocabulary. "Instruction" is the binding
+        # instrument BCC issues to banks; "addendum" amends one.
+        "noise_keywords": [],
+        "instrument_keywords": [
+            "instruction", "addendum", "circulaire", "directive",
+            "règlement", "reglement", "arrêté", "arrete", "annexe",
+            "avis", "décret", "decret", "loi ",
+            # English equivalents, in case anything is published in English
+            "notice", "regulation", "guideline",
+        ],
+    },
+    "guinea": {
+        "country":      "Guinea",
+        "subsidiary":   "Access Bank Guinea S.A.",
+        "regulator":    "Banque Centrale de la République de Guinée",
+        "short_name":   "BCRG",
+        "base_url":     "https://www.bcrg-guinee.org",
+        # A WordPress site with a working feed carrying real publication dates,
+        # so the standard 90-day age filter applies.
+        "feeds": ["https://www.bcrg-guinee.org/feed/"],
+        # The regulatory texts page was considered and rejected: it holds
+        # eleven static compliance documents all uploaded in March 2025, a
+        # reference library rather than a publication stream, and eight of the
+        # eleven are labelled only "Consulter" so titles would be unusable.
+        "language":     "French",
+        "state_file":   "seen_guinea.json",
+        # Guinea flag: red, yellow, green.
+        "flag_colors":  ["#CE1126", "#FCD116", "#009460"],
+        "subsidiary_branding": True,
+        # Documents are rendered in a "dflip" flipbook, so the file path sits
+        # in a JavaScript config rather than an anchor tag. The only two PDFs
+        # that DO appear as anchors on these pages are sidebar furniture
+        # (an org chart and a compliance policy) that appear on every page, so
+        # without this pattern the monitor would confidently analyse the wrong
+        # document on every single item.
+        "pdf_in_script_pattern": r'"source"\s*:\s*"([^"]+?\.pdf)"',
+        # The page body holds only navigation and contact details, so page
+        # text must not be used as a fallback.
+        "no_page_fallback": True,
+        # Of six items tested, four had a readable text layer and two were
+        # scans. The two scans were the genuinely regulatory ones, the
+        # communiqué to money transfer institutions and the Swift notice, so
+        # scanned reading is essential here rather than incidental.
+        "read_scanned": True,
+        # Speeches can mention a law ("Loi de Finances") and would then pass
+        # the instrument check, so they are excluded before it runs.
+        "hard_exclude_keywords": ["discours", "allocution"],
+        # The feed mixes regulatory communiqués with the Governor's
+        # engagements, IMF missions, staff awards and conference reports.
+        "noise_keywords": [
+            "discours", "intervention du gouverneur", "participation",
+            "table ronde", "mission du fmi", "article iv",
+            "distinction", "mérite", "merite", "nomination",
+            "obligations du trésor", "obligations du tresor",
+            "emission des obligations", "bons du trésor", "bons du tresor",
+            "rapport annuel", "rapport de l'auditeur", "enquête", "enquete",
+            "recrutement", "appel d'offres", "appels d'offres",
+            "séminaire", "seminaire", "atelier", "formation",
+            "politique monétaire", "politique monetaire",
+        ],
+        "instrument_keywords": [
+            "communiqué", "communique", "instruction", "circulaire",
+            "règlement", "reglement", "décision", "decision", "avis",
+            "directive", "arrêté", "arrete", "loi ",
+            # English equivalents, in case anything is published in English
+            "notice", "regulation", "guideline",
+        ],
+    },
     # Future countries slot in here, e.g.:
     # "kenya": { ... },
     # "south_africa": { ... },
@@ -529,17 +682,40 @@ REGULATORS = {
 #  GENERAL CONFIGURATION
 # ─────────────────────────────────────────────
 
+# Each subsidiary's own mailing list. When SUBSIDIARY_ROUTING is switched on,
+# that country's emails go TO this address, with Group Internal Audit in CC.
+# A blank entry falls back to GROUP_RECIPIENTS (still with Internal Audit in CC).
+SUBSIDIARY_MAILBOXES = {
+    "ghana":      "",
+    "kenya":      "",
+    "botswana":   "",
+    "tanzania":   "internalaudittanzania@accessbankplc.com",
+    "uk":         "",
+    "mozambique": "",
+    "drc":        "",
+    "guinea":     "",
+}
+
 CONFIG = {
     "anthropic_api_key":  os.environ.get("ANTHROPIC_API_KEY", ""),
     "power_automate_url": os.environ.get("POWER_AUTOMATE_URL", ""),
     "recipients":         os.environ.get("GROUP_RECIPIENTS", ""),
     "review_recipients":  os.environ.get("GROUP_REVIEW_RECIPIENTS",
                                          os.environ.get("GROUP_RECIPIENTS", "")),
+    "subsidiary_routing": os.environ.get("SUBSIDIARY_ROUTING", "false").lower() == "true",
+    "group_cc":           os.environ.get("GROUP_CC", "InternalAudit@ACCESSBANKPLC.com"),
     "test_mode":          os.environ.get("TEST_MODE", "false").lower() == "true",
     "claude_model":       "claude-haiku-4-5",
     "days_lookback":      90,
     "max_pdf_chars":      20000,
     "bulk_threshold":     5,
+    # Scanned document reading. Only used where text extraction returns
+    # nothing, and only for regulators that set "read_scanned": True.
+    # Images cost several times what the same page costs as text, so pages are
+    # capped. 1568px is the point beyond which Anthropic's vision models gain
+    # no further detail, so rendering larger only spends tokens.
+    "scanned_max_pages":        8,
+    "scanned_image_long_edge":  1568,
     "log_file":           "group_monitor.log",
 
     # Brand colours, consistent with the Nigerian monitors
@@ -763,11 +939,20 @@ def fetch_from_listing(reg: dict, verify=True) -> list[dict]:
     # to find the date inside a block, and one to find the title.
     if reg.get("listing_block_pattern"):
         items, seen_links = [], set()
-        for block in re.findall(reg["listing_block_pattern"], page, re.S | re.I):
-            hm = re.search(r'href=["\']([^"\']+)["\']', block, re.I)
-            if not hm:
+        for match in re.findall(reg["listing_block_pattern"], page, re.S | re.I):
+            # The pattern may capture one group (the block) or two (href then
+            # block). Banque Centrale du Congo wraps each item in an anchor, so
+            # the link lives in the opening tag rather than inside the block.
+            if isinstance(match, tuple):
+                href, block = match[0], match[1]
+            else:
+                href, block = "", match
+                hm = re.search(r'href=["\']([^"\']+)["\']', block, re.I)
+                if hm:
+                    href = hm.group(1)
+            if not href:
                 continue
-            link = urljoin(reg["base_url"], html.unescape(hm.group(1).strip()))
+            link = urljoin(reg["base_url"], html.unescape(href.strip()))
             if link in seen_links:
                 continue
             seen_links.add(link)
@@ -778,6 +963,19 @@ def fetch_from_listing(reg: dict, verify=True) -> list[dict]:
                 title = clean_html(tm.group(1))
             if not title:
                 continue
+
+            # Some regulators put only a reference number in the title, with
+            # the actual subject in a separate line. Banque Centrale du Congo
+            # titles items "INSTRUCTION N°63" and describes the subject
+            # elsewhere, which on its own tells a reader nothing. Where a
+            # subject pattern is configured, it is appended.
+            sub_pat = reg.get("listing_block_subject_pattern")
+            if sub_pat:
+                sm = re.search(sub_pat, block, re.S | re.I)
+                if sm:
+                    subject = clean_html(sm.group(1))
+                    if subject and subject.lower() not in title.lower():
+                        title = f"{title}: {subject}"
 
             date = None
             dm = re.search(reg.get("listing_block_date_pattern", r"(?!x)x"),
@@ -1169,7 +1367,87 @@ Respond with ONLY this JSON, no other text:
 #  CONTENT + ANALYSIS
 # ─────────────────────────────────────────────
 
-def find_pdf_in_page(page_html: str, base_url: str) -> str:
+def render_pdf_pages(raw: bytes, reg: dict) -> list[dict]:
+    """Render a scanned PDF into images Claude can read.
+
+    Some regulators publish every instrument as a photograph of paper with no
+    text layer. Banque Centrale du Congo and Banque Centrale de la République
+    de Guinée both do this on every document tested, and several Bank of
+    Botswana circulars do too. pypdf correctly returns nothing for these, since
+    there is genuinely no text to extract.
+
+    This renders each page to a JPEG so the document can be read as an image
+    instead. Returns a list of Anthropic image content blocks, or an empty list
+    if rendering is unavailable or fails, in which case the caller falls back
+    to reporting the item as unread.
+
+    pypdfium2 is used rather than pdf2image because it ships as a
+    self-contained wheel. pdf2image needs the poppler binaries installed on the
+    machine, which would mean an extra apt-get step on every GitHub Actions run
+    for every country, including the ones that never need it.
+
+    Cost control matters here. Images cost several times what the same page
+    costs as text, so pages are capped and resolution is held at the point
+    beyond which Anthropic's vision models gain nothing.
+    """
+    try:
+        import pypdfium2 as pdfium
+    except ImportError:
+        log.error("  pypdfium2 is not installed, cannot read scanned documents. "
+                  "Add it to requirements.txt.")
+        return []
+
+    max_pages = reg.get("scanned_max_pages", CONFIG["scanned_max_pages"])
+    long_edge = CONFIG["scanned_image_long_edge"]
+
+    try:
+        pdf = pdfium.PdfDocument(raw)
+        total = len(pdf)
+        if total > max_pages:
+            log.info(f"  Scanned document has {total} pages, reading the first "
+                     f"{max_pages} to control cost")
+        blocks = []
+        for n in range(min(total, max_pages)):
+            img = pdf[n].render(scale=200 / 72).to_pil().convert("RGB")
+            w, h = img.size
+            if max(w, h) > long_edge:
+                ratio = long_edge / max(w, h)
+                img = img.resize((int(w * ratio), int(h * ratio)))
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=80)
+            blocks.append({
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": "image/jpeg",
+                    "data": base64.b64encode(buf.getvalue()).decode("ascii"),
+                },
+            })
+        log.info(f"  Rendered {len(blocks)} page(s) as images for reading")
+        return blocks
+    except Exception as e:
+        log.error(f"  Could not render scanned document: {str(e)[:120]}")
+        return []
+
+
+def find_pdf_in_page(page_html: str, base_url: str, reg: dict = None) -> str:
+    # Some regulators do not link their documents with an anchor tag at all.
+    # Banque Centrale de la République de Guinée renders each communiqué in a
+    # "dflip" flipbook viewer, and the real file path sits in a JavaScript
+    # config object as {"source":"https:\/\/...\/Transfert-dargent.pdf"}, with
+    # escaped slashes. No href pattern will ever find it.
+    #
+    # Where a regulator sets "pdf_in_script_pattern", that is tried first. The
+    # two PDF links that DO appear as anchors on those pages are sidebar
+    # furniture that appears on every page, so finding the flipbook source is
+    # not merely preferable, it is the difference between analysing the
+    # document and analysing an unrelated policy manual.
+    if reg and reg.get("pdf_in_script_pattern"):
+        m = re.search(reg["pdf_in_script_pattern"], page_html, re.I)
+        if m:
+            found = m.group(1).replace("\\/", "/")
+            return urljoin(base_url, html.unescape(found))
+
     pdfs = re.findall(r'href=["\']([^"\']*wp-content/uploads/[^"\']*\.pdf[^"\']*)["\']',
                       page_html, re.I)
     if not pdfs:
@@ -1178,30 +1456,41 @@ def find_pdf_in_page(page_html: str, base_url: str) -> str:
 
 
 def get_content(item: dict, reg: dict) -> dict:
-    result = {"text": "", "source": "none"}
+    result = {"text": "", "source": "none", "images": []}
     verify = resolve_verify(reg)
 
     def extract_pdf(url):
+        """Return (text, images). Exactly one will be populated, or neither.
+
+        A readable PDF yields text. A scanned one yields rendered page images,
+        but only where the regulator sets "read_scanned". Otherwise both are
+        empty and the item is reported as unread.
+        """
         try:
             log.info(f"  Downloading PDF: ...{url[-55:]}")
             r = requests.get(url, headers=HEADERS, timeout=60, verify=verify)
             r.raise_for_status()
             if not r.content.startswith(b"%PDF"):
-                return ""
+                return "", []
             reader = PdfReader(io.BytesIO(r.content))
             txt = "\n".join((p.extract_text() or "") for p in reader.pages).strip()
-            if len(txt) < 150:
-                log.info("  PDF appears scanned (little extractable text)")
-                return ""
-            return txt[:CONFIG["max_pdf_chars"]]
+            if len(txt) >= 150:
+                return txt[:CONFIG["max_pdf_chars"]], []
+
+            log.info("  PDF appears scanned (no extractable text layer)")
+            if not reg.get("read_scanned"):
+                return "", []
+            return "", render_pdf_pages(r.content, reg)
         except Exception as e:
             log.error(f"  PDF failed: {str(e)[:110]}")
-            return ""
+            return "", []
 
     if is_pdf_url(item["link"]):
-        txt = extract_pdf(item["link"])
+        txt, imgs = extract_pdf(item["link"])
         if txt:
-            return {"text": txt, "source": "pdf"}
+            return {"text": txt, "source": "pdf", "images": []}
+        if imgs:
+            return {"text": "", "source": "scan", "images": imgs}
         return result
 
     try:
@@ -1213,16 +1502,38 @@ def get_content(item: dict, reg: dict) -> dict:
         log.error(f"  Page fetch failed: {str(e)[:110]}")
         return result
 
-    pdf_url = find_pdf_in_page(page, reg["base_url"])
+    pdf_url = find_pdf_in_page(page, reg["base_url"], reg)
     if pdf_url:
-        txt = extract_pdf(pdf_url)
+        txt, imgs = extract_pdf(pdf_url)
         if txt:
-            return {"text": txt, "source": "pdf"}
+            return {"text": txt, "source": "pdf", "images": []}
+        if imgs:
+            return {"text": "", "source": "scan", "images": imgs}
+        # A document was found but could not be read. Whether to fall back to
+        # the page text depends entirely on the regulator, so it is opt-in.
+        #
+        # For most regulators the page IS the publication. An FCA press release
+        # page carries the full article, plus some unrelated PDF link; if that
+        # PDF cannot be read, the article text is exactly what should be
+        # analysed. Refusing the fallback there turned fully readable UK items
+        # into "DOCUMENT NOT ANALYSED".
+        #
+        # For others the page around a document link is only site furniture.
+        # Banque Centrale du Congo's instruction pages yield an exchange rate
+        # ticker and nothing about the instruction; Guinea's yield navigation
+        # links. Analysing that produces confident, invented output. Those
+        # regulators set "no_page_fallback" so an unreadable document is
+        # reported honestly as unread instead.
+        if reg.get("no_page_fallback"):
+            log.info("  PDF found but unreadable. Not falling back to page text, "
+                     "which is site furniture on this regulator's site.")
+            return result
+        log.info("  PDF found but unreadable. Falling back to page text.")
 
     body = re.sub(r"<(script|style|nav|header|footer)[^>]*>.*?</\1>", " ", page, flags=re.S | re.I)
     text = clean_html(body)[:6000]
     if len(text) > 200:
-        return {"text": text, "source": "page"}
+        return {"text": text, "source": "page", "images": []}
     return result
 
 
@@ -1241,7 +1552,8 @@ def analyse(item: dict, content: dict, reg: dict) -> dict:
     # So when there is no content, return a deterministic block that states
     # plainly what happened and points the reader at the source. No AI call is
     # made, so nothing can be fabricated and no tokens are spent.
-    if content["source"] == "none" or not content["text"]:
+    images = content.get("images") or []
+    if (content["source"] == "none" or not content["text"]) and not images:
         log.info("  NO CONTENT EXTRACTED: sending title and link only, no AI analysis. "
                  "The document is most likely a scanned image.")
         return {
@@ -1259,10 +1571,19 @@ def analyse(item: dict, content: dict, reg: dict) -> dict:
             "no_content": True,
         }
 
-    body = content["text"]
-    note = content["source"]
+    if images:
+        # The document itself is attached as images below the prompt. Telling
+        # the model where the content is prevents it inventing a summary from
+        # the title, which is what happened before this path existed.
+        body = ("The full document is attached as page images. Read them and "
+                "base your entire response on what they actually say. If a page "
+                "is illegible, say so rather than guessing.")
+        note = f"scanned, {len(images)} page image(s)"
+    else:
+        body = content["text"]
+        note = content["source"]
 
-    log.info(f"  Analysing ({note}, {len(body)} chars)")
+    log.info(f"  Analysing ({note})")
 
     lang_note = ""
     title_field = ""
@@ -1326,9 +1647,13 @@ Respond with ONLY this JSON, no code fences:
             json={
                 "model": CONFIG["claude_model"],
                 "max_tokens": 1500,
-                "messages": [{"role": "user", "content": prompt}],
+                "messages": [{
+                    "role": "user",
+                    "content": ([{"type": "text", "text": prompt}] + images
+                                if images else prompt),
+                }],
             },
-            timeout=90,
+            timeout=180 if images else 90,
         )
         resp.raise_for_status()
         text = resp.json()["content"][0]["text"].strip()
@@ -1444,7 +1769,7 @@ def build_block(item: dict, reg: dict) -> str:
         <p style="margin:14px 0 0 0; font-family:{FONT};">
             <a href="{item['link']}" style="color:{primary}; font-family:{FONT};
                font-weight:bold; font-size:12pt; text-decoration:none;">
-               View full document on {urlparse(reg['base_url']).netloc}
+               View full document on {urlparse(item['link']).netloc or urlparse(reg['base_url']).netloc}
             </a>
         </p>
     </div>"""
@@ -1591,13 +1916,28 @@ def send(items: list[dict], reg: dict, review_mode: bool = False):
             '</div>'
         ) + body
 
+    # Routing rules:
+    #   Review emails  -> review list only, no CC.
+    #   Routing OFF    -> GROUP_RECIPIENTS only, no CC (project/testing phase).
+    #   Routing ON     -> TO the subsidiary's own list, CC Group Internal Audit always.
+    if review_mode:
+        to_list, cc_list = CONFIG["review_recipients"], ""
+    elif CONFIG["subsidiary_routing"]:
+        key = os.environ.get("REGULATOR", "").strip().lower()
+        to_list = SUBSIDIARY_MAILBOXES.get(key, "") or CONFIG["recipients"]
+        cc_list = CONFIG["group_cc"]
+    else:
+        to_list, cc_list = CONFIG["recipients"], ""
+
     payload = {
         "subject": subject,
         "body_html": body,
-        "recipients": CONFIG["review_recipients"] if review_mode else CONFIG["recipients"],
+        "recipients": to_list,
+        "cc": cc_list,
     }
 
-    log.info(f"Sending to Power Automate ({'REVIEW' if review_mode else 'group'})...")
+    log.info(f"Sending to Power Automate ({'REVIEW' if review_mode else 'group'}) "
+             f"| TO: {to_list} | CC: {cc_list or 'none'}")
     resp = requests.post(CONFIG["power_automate_url"], json=payload, timeout=30)
     if resp.status_code in (200, 202):
         log.info(f"Power Automate accepted the request (status {resp.status_code})")
