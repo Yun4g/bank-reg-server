@@ -941,6 +941,45 @@ REGULATORS = {
             "regulamento", "circular",
         ],
     },
+    "namibia": {
+        "country":      "Namibia",
+        "subsidiary":   "Access Bank Namibia Limited",
+        "regulator":    "Bank of Namibia",
+        "short_name":   "BoN",
+        "base_url":     "https://www.bon.com.na",
+        "feeds":        [],
+        # A Kentico site. Each regulatory page holds a table of documents
+        # served from /getattachment/<id>/.aspx addresses (PDFs without a .pdf
+        # ending). New documents appear as new links, so the seen list does the
+        # work and the first run is silent.
+        "listing_pages": [
+            {"listing_page": "https://www.bon.com.na/Regulations/Banking-Institutions-Amendment-Act-2010/Circulars.aspx"},
+            {"listing_page": "https://www.bon.com.na/Regulations/Banking-Institutions-Amendment-Act-2010/Determinations.aspx"},
+            {"listing_page": "https://www.bon.com.na/Regulations/Banking-Institutions-Amendment-Act-2010/Guidelines.aspx"},
+            {"listing_page": "https://www.bon.com.na/Regulations/Banking-Institutions-Amendment-Act-2010/Regulations.aspx"},
+            {"listing_page": "https://www.bon.com.na/Regulations/Banking-Institutions-Act-2023.aspx"},
+            {"listing_page": "https://www.bon.com.na/Regulations/Payment-System-Management-Act-2003/Determinations.aspx"},
+            {"listing_page": "https://www.bon.com.na/Regulations/Payment-System-Management-Act-2003/Directives.aspx"},
+            {"listing_page": "https://www.bon.com.na/Bank/Exchange-Control/Exchange-Control-Circulars.aspx"},
+        ],
+        "listing_anchor_pattern":
+            r'<a\b[^>]*href=["\']([^"\']*getattachment/[^"\']+)["\'][^>]*>(.*?)</a>',
+        "silent_first_run": True,
+        "read_scanned": True,
+        "language":     "English",
+        "state_file":   "seen_namibia.json",
+        # Namibia flag: blue, red, green.
+        "flag_colors":  ["#003580", "#D21034", "#009543"],
+        "subsidiary_branding": True,
+        # "BID" here means Banking Institutions Determination, so a bare
+        # "bid " must never be used as a tender filter for Namibia.
+        "hard_exclude_keywords": ["vacanc", "tender", "procurement"],
+        "noise_keywords": ["travel information"],
+        "instrument_keywords": [
+            "circular", "determination", "guideline", "regulation", "directive",
+            "bia ", "big-", "psd-", "notice", "act ",
+        ],
+    },
     # Future countries slot in here, e.g.:
     # "kenya": { ... },
     # "south_africa": { ... },
@@ -958,21 +997,35 @@ REGULATORS = {
 # that country's emails go TO this address, with Group Internal Audit in CC.
 # A blank entry falls back to GROUP_RECIPIENTS (still with Internal Audit in CC).
 SUBSIDIARY_MAILBOXES = {
-    "ghana":      "",
-    "kenya":      "",
-    "botswana":   "",
-    "tanzania":   "internalaudittanzania@accessbankplc.com",
-    "uk":         "",
-    "mozambique": "",
-    "drc":        "",
-    "guinea":     "",
-    "southafrica": "",
-    "rwanda":     "",
-    "zambia":     "",
-    "sierraleone": "",
-    "gambia":     "",
-    "cameroon":   "",
-    "angola":     "",
+    "angola":      "dai@ACCESSBANKPLC.com",
+    "botswana":    "botswanainternalaudit@accessbankplc.com",
+    "cameroon":    "Cameroon_Internal_Audit@ACCESSBANKPLC.com",
+    "drc":         "Samuel.Gatundo@ACCESSBANKPLC.com; Georges.Methens@ACCESSBANKPLC.com; "
+                   "Patricia.Kalangu@ACCESSBANKPLC.com; Glody.Moussa@ACCESSBANKPLC.com",
+    "gambia":      "Aminata.Jaiteh@ACCESSBANKPLC.com; Aminata.Gibba@ACCESSBANKPLC.com; "
+                   "Victor.Mendy@ACCESSBANKPLC.com",
+    "ghana":       "ghanainternalaudit@accessbankplc.com",
+    "guinea":      "SaaIsaac.Leno@ACCESSBANKPLC.com; safiatou.soumah@ACCESSBANKPLC.com",
+    "kenya":       "kenyainternalaudit@accessbankplc.com",
+    "mozambique":  "internalauditmoz@accessbankplc.com",
+    "rwanda":      "Alice.Umulisa@ACCESSBANKPLC.com; Jackline.Mutesi@ACCESSBANKPLC.com; "
+                   "Jeannette.Gahunga@ACCESSBANKPLC.com",
+    "sierraleone": "sierraleoneinternalaudit@accessbankplc.com",
+    "southafrica": "internalauditsouthafrica@accessbankplc.com; Halima.Dambha@ACCESSBANKPLC.com; "
+                   "Seelan.Chetty@ACCESSBANKPLC.com; EdwardB@accessbankplc.com; "
+                   "Siyabonga.Nhlapo@Accessbankplc.com; Bohtle.Sibindane@Accessbankplc.com; "
+                   "Mogie.Govender@Accessbankplc.com; Andile.Lose@AccessBankplc.com; "
+                   "Silindile.Dhlamini@AccessBankplc.com; Hendrieka.Noah@AccessBankplc.com; "
+                   "Megan.Lapan@AccessBankplc.com; Thandeka.Sibanyoni@AccessBankplc.com; "
+                   "Nhlakanipho.Kunene@AccessBankplc.com; RobertsS@AccessBankplc.com; "
+                   "Beulah.Zwane@AccessBankplc.com; Basetsana.Motitsoe@AccessBankplc.com; "
+                   "Yolande.Myburgh@AccessBankplc.com",
+    "tanzania":    "internalaudittanzania@accessbankplc.com",
+    "zambia":      "ZambiaInternalAudit2@ACCESSBANKPLC.com",
+    "namibia":     "Henriette.Kido@ACCESSBANK.na; Jason.Shaanika@accessbank.na",
+    # No subsidiary list supplied yet: falls back to GROUP_RECIPIENTS,
+    # still with Group Internal Audit in CC.
+    "uk":          "",
 }
 
 CONFIG = {
@@ -981,7 +1034,9 @@ CONFIG = {
     "recipients":         os.environ.get("GROUP_RECIPIENTS", ""),
     "review_recipients":  os.environ.get("GROUP_REVIEW_RECIPIENTS",
                                          os.environ.get("GROUP_RECIPIENTS", "")),
-    "subsidiary_routing": os.environ.get("SUBSIDIARY_ROUTING", "false").lower() == "true",
+    # ON from handover (October 2026). Set the SUBSIDIARY_ROUTING secret to
+    # "false" to send everything to GROUP_RECIPIENTS only again.
+    "subsidiary_routing": os.environ.get("SUBSIDIARY_ROUTING", "true").lower() == "true",
     "group_cc":           os.environ.get("GROUP_CC", "InternalAudit@ACCESSBANKPLC.com"),
     "test_mode":          os.environ.get("TEST_MODE", "false").lower() == "true",
     "claude_model":       "claude-haiku-4-5",
@@ -1418,7 +1473,11 @@ def fetch_from_listing(reg: dict, verify=True) -> list[dict]:
                 name = html.unescape(href.split("/")[-1])
                 name = re.sub(r"^\d+_", "", name)
                 title = re.sub(r"\.pdf$", "", name, flags=re.I).strip()
-            if not title:
+            # Drop a trailing file size, e.g. "PSD-3 Determination | 765 kB".
+            title = re.sub(r"\s*\|\s*[\d.,]+\s*[kKmMgG]B.*$", "", title).strip()
+            # A link with no text and no usable file name (Bank of Namibia
+            # documents are all named ".aspx") has nothing to call it by.
+            if not title or re.fullmatch(r"\.(aspx|pdf|html?)", title, re.I):
                 continue
 
             items.append({
@@ -2301,10 +2360,20 @@ def build_email(items: list[dict], reg: dict) -> str:
         </div>
 
         <div style="background:{CONFIG['footer_bg']}; padding:20px 28px;
-                    border-radius:0 0 10px 10px; color:{CONFIG['footer_text']};
+                    color:{CONFIG['footer_text']};
                     font-family:{FONT}; font-size:11pt; text-align:center; line-height:1.6;">
             {footer_note}
         </div>
+
+        <!-- Credit band, full width, Access orange, on every subsidiary email. -->
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"
+               style="border-collapse:collapse;">
+          <tr><td bgcolor="#EF7D00" style="background:#EF7D00; padding:3px 28px;
+                 border-radius:0 0 10px 10px; text-align:center; font-family:{FONT};
+                 font-size:9pt; line-height:1.2; color:#ffffff; letter-spacing:0.3px;">
+            Developed by <b>James Orji</b>
+          </td></tr>
+        </table>
 
       </div>
     </body></html>
