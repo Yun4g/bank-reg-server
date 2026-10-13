@@ -144,6 +144,10 @@ REGULATORS = {
             "request for proposal", "request for quotation",
             "procurement and supply", "procurement of",
             "prequalification", "pre-qualification",
+            # Addenda to tenders, e.g. "Notice No.37 - Addendum No. 01 to
+            # Tender Documents" (UPS batteries, October 2026). Safe: does not
+            # match "tender of legal currency".
+            "tender document",
         ],
         # Routine, high-volume publications that are NOT regulatory circulars.
         # Bank of Ghana posts gold coin pricing almost daily.
