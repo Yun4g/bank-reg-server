@@ -172,9 +172,14 @@ nest-backend/
 │   │   ├── http-client.service.ts   HTTP + certificate handling + charset detection
 │   │   ├── text.utils.ts            Python-compatible urljoin/quote/dates/regex helpers
 │   │   └── file-logger.ts           Logs to console and group_monitor.log
+│   ├── security/api-token.guard.ts  x-api-token check on every route but /health
+│   ├── db/                          PostgreSQL (Kysely): schema, migrations, `npm run migrate`
+│   ├── history/                     Run history stores (Postgres / runs.json)
+│   ├── regulators/                  /regulators and /runs endpoints, config summaries
+│   ├── tenants/                     Tenants, users, directories, audit; /admin and /identity
 │   └── monitor/
-│       ├── monitor.service.ts       ★ The run pipeline (steps 1–8)
-│       ├── monitor.controller.ts    REST endpoints
+│       ├── monitor.service.ts       ★ The run pipeline (steps 1–8) + run recording
+│       ├── monitor.controller.ts    /health and POST /monitor/:regulator/run
 │       ├── monitor.module.ts
 │       ├── item.types.ts            MonitorItem, Analysis, RunResult
 │       ├── fetchers/
@@ -241,13 +246,95 @@ be sent), so a CI job shows as failed.
 npm start                            # listens on $PORT (default 3000)
 ```
 
+The HTTP server **refuses to start** unless both `MONITOR_API_TOKEN` and
+`DATABASE_URL` are set. It applies pending database migrations before it
+starts listening (set `MIGRATE_ON_START=false` to skip that and run
+`npm run migrate` yourself). The CLI needs neither variable.
+
+**Token rule:** every endpoint except `GET /health` requires the header
+`x-api-token: <MONITOR_API_TOKEN>` and returns **401** without it. Tokens
+are compared in constant time. The web app (`../web`) is the only intended
+caller: its server adds the header, and browsers never call this API.
+
+#### Monitoring endpoints
+
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/health` | Liveness check |
-| GET | `/regulators` | List configured countries |
-| POST | `/monitor/:regulator/run` | Run one regulator now; returns a summary (counts, status, titles sent) |
+| GET | `/health` | Liveness check (no token) |
+| GET | `/regulators` | All 16 regulators with a read-only config summary (source type and URLs, flags, keyword counts, masked mailbox) |
+| GET | `/regulators/:key` | One regulator's summary |
+| GET | `/regulators/:key/status` | `{ inProgress, lastRun, seenCount, testMode }` |
+| GET | `/runs?regulator=ghana&limit=50` | Run history, newest first. `regulator` is optional; `regulators=ghana,kenya` filters to several. `limit` defaults to 50, maximum 200 |
+| GET | `/runs/:id` | One run |
+| POST | `/monitor/:regulator/run` | Run one regulator. Waits and returns the summary (200). With `?wait=false` it starts the run and returns `{ runId }` at once (**202**); follow it with `/regulators/:key/status`. **409** if a run for that regulator is already in progress. Send `x-triggered-by: <email>` to record who asked |
 
-If `MONITOR_API_TOKEN` is set, `POST` requires the header `x-api-token: <token>`.
+Unknown regulator keys return **404**. Invalid query values (for example
+`limit=0`, `limit=500`, `wait=maybe`, a malformed run id or `x-triggered-by`)
+return **400**.
+
+#### Tenant administration endpoints (used by the web app's platform console)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/identity?email=&tid=` | Which tenant and role a signed-in person has (404 = no access). The Entra directory `tid` decides the tenant, and the email must be a user of it |
+| GET / POST | `/admin/tenants` | List tenants / onboard one (name, slug, Entra directories, regulators, first admins) in one transaction |
+| GET / PATCH | `/admin/tenants/:id` | Details / rename, suspend or re-activate |
+| PUT | `/admin/tenants/:id/regulators` | Set the regulators a tenant can see |
+| POST / DELETE | `/admin/tenants/:id/directories[/:directoryId]` | Add / remove an Entra directory |
+| POST / PATCH / DELETE | `/admin/tenants/:id/users[/:userId]` | Add a user, change their role (admin/viewer), remove them. A tenant always keeps at least one admin (409) |
+| GET | `/admin/audit?limit=&tenantId=` | Audit log of every change above |
+
+Every write needs `x-actor: <email>`, which is stored in the audit log.
+Duplicate slugs and directories already in use return **409**.
+
+### Run history
+
+Every run, from the CLI or over HTTP, is recorded after it finishes:
+
+| Field | Meaning |
+|---|---|
+| `id`, `regulator` | Run id (also returned as `runId` by the API) and regulator key |
+| `startedAt`, `finishedAt` | ISO timestamps |
+| `status` | `success`, `failed` or `review` (bulk batch held for review) |
+| `outcome` | The pipeline's own result: `sent`, `review-sent`, `nothing-new`, `nothing-relevant`, `silent-first-run`, `no-items`, `error` |
+| `counts` | retrieved, alreadySeen, newItems, agedOut, yearFiltered, classified, relevant |
+| `titlesSent` | Titles in the email (empty if none was sent) |
+| `routing` | `{ to, cc }` actually used, or `null` if no email was sent |
+| `testMode` | Whether `TEST_MODE` capped the run at 3 items |
+| `triggeredBy` | The signed-in user's email for web runs, `scheduler` for CLI runs, `api` for other HTTP callers |
+| `error` | The error message if the run threw |
+
+Where it is stored:
+
+- **With `DATABASE_URL`**: the `runs` table in PostgreSQL (always the case
+  for the HTTP server).
+- **Without it** (e.g. a CLI run with no database): `runs.json` in
+  `STATE_DIR`. The file is written to a temporary file, fsynced, then
+  renamed over `runs.json`, so a crash never leaves a broken file.
+
+Only the latest **500** runs are kept in either store. A failure to write the
+history is logged and never fails the run itself.
+
+To have the scheduled GitHub Actions runs appear in the web app, give those
+jobs `DATABASE_URL` (as a secret) so the CLI writes to the same database.
+Without it they keep working exactly as before and write `runs.json` on the
+runner, which is discarded afterwards.
+
+> `seenCount` and "in progress" describe **this server**: its own
+> `seen_<country>.json` files and the runs it is executing. Scheduled runs on
+> GitHub Actions keep their seen files in the Actions cache.
+
+### Tests
+
+```bash
+npm run lint
+npm run typecheck
+npm test                                                        # unit + endpoint tests
+TEST_DATABASE_URL=postgres://user:pass@localhost:5432/monitor_test npm test   # also the Postgres tests
+```
+
+The Postgres tests **wipe** the database named by `TEST_DATABASE_URL`;
+never point it at real data. Without it they are skipped.
 
 ### Environment variables
 
@@ -264,7 +351,10 @@ If `MONITOR_API_TOKEN` is set, `POST` requires the header `x-api-token: <token>`
 | `REGULATOR` | Which country the CLI runs |
 | `STATE_DIR` | Folder for `seen_*.json` (default: current directory) |
 | `LOG_FILE` | Log file path (default `group_monitor.log`) |
-| `PORT`, `MONITOR_API_TOKEN` | HTTP server settings |
+| `PORT` | HTTP port (default 3000) |
+| `MONITOR_API_TOKEN` | **Required for the HTTP server.** Every endpoint except `/health` needs it as `x-api-token`. Not used by the CLI |
+| `DATABASE_URL` | PostgreSQL connection string. **Required for the HTTP server** (tenants, users, run history). Optional for the CLI: with it, CLI runs are recorded in the database; without it, in `runs.json` |
+| `MIGRATE_ON_START` | `false` to stop the HTTP server applying migrations at start-up (then run `npm run migrate`) |
 
 ### Switching a GitHub Actions workflow over
 
@@ -320,7 +410,8 @@ circulars.
   The model is configurable with `CLAUDE_MODEL`.
 - **Email:** regulator and AI text is HTML-escaped. It looks the same, but a
   `<` or `&` in a title can no longer break the layout.
-- **Extras:** an HTTP API, a summary object returned from each run, and a
+- **Extras:** an HTTP API (token-protected), run history, multi-tenant access
+  data in PostgreSQL for the web console, a summary object returned from each run, and a
   guard against overlapping runs.
 
 ## 5. Things noticed while testing (live, read-only, no emails sent)
