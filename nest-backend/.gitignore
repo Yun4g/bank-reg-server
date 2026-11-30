@@ -1,0 +1,17 @@
+node_modules/
+dist/
+*.tsbuildinfo
+
+# State files (local only, the cloud keeps its own)
+seen_*.json
+
+# Logs
+*.log
+
+# Local secrets
+.env
+
+# IDE / OS
+.vscode/
+.DS_Store
+Thumbs.db
