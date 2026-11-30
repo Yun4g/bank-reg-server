@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import axios from 'axios';
 import { appConfig, SUBSIDIARY_MAILBOXES } from '../config/app.config';
 import { RegulatorConfig } from '../config/regulator.types';
-import { MonitorItem } from './item.types';
+import { EmailRouting, MonitorItem } from './item.types';
 import { EmailBuilderService } from './email-builder.service';
 
 /**
@@ -19,7 +19,7 @@ export class MailerService {
 
   constructor(private readonly builder: EmailBuilderService) {}
 
-  async send(key: string, items: MonitorItem[], reg: RegulatorConfig, reviewMode = false): Promise<void> {
+  async send(key: string, items: MonitorItem[], reg: RegulatorConfig, reviewMode = false): Promise<EmailRouting> {
     const cfg = appConfig();
     const subject = this.builder.buildSubject(items, reg, reviewMode);
     let body = this.builder.buildEmail(items, reg);
@@ -27,7 +27,7 @@ export class MailerService {
 
     let to: string;
     let cc: string;
-    
+
     if (reviewMode) {
       [to, cc] = [cfg.reviewRecipients, ''];
     } else if (cfg.subsidiaryRouting) {
@@ -47,11 +47,12 @@ export class MailerService {
     });
     if (res.status === 200 || res.status === 202) {
       this.log.log(`Power Automate accepted the request (status ${res.status})`);
-      return;
+      return { to, cc };
     }
     const text = typeof res.data === 'string' ? res.data : JSON.stringify(res.data);
     this.log.error(`Power Automate error ${res.status}: ${String(text).slice(0, 250)}`);
     // Like requests' raise_for_status(): only 4xx/5xx abort the run.
     if (res.status >= 400) throw new Error(`Power Automate returned HTTP ${res.status}`);
+    return { to, cc };
   }
 }

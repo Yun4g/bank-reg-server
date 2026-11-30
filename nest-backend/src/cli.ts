@@ -21,7 +21,8 @@ async function main() {
     logger: new FileLogger(appConfig().logFile),
   });
   try {
-    await app.get(MonitorService).run(key);
+    // Scheduled runs are recorded in the run history as "scheduler".
+    await app.get(MonitorService).run(key, { triggeredBy: 'scheduler' });
   } finally {
     await app.close();
   }

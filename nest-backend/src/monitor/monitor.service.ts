@@ -1,4 +1,5 @@
-import { ConflictException, Injectable, Logger } from '@nestjs/common';
+import { ConflictException, Inject, Injectable, Logger } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import { appConfig } from '../config/app.config';
 import { REGULATORS } from '../config/regulators.config';
 import { ageInDays, yearFromTitle } from '../common/text.utils';
@@ -9,6 +10,7 @@ import { ItemFetcherService } from './fetchers/item-fetcher.service';
 import { MonitorItem, RunResult } from './item.types';
 import { MailerService } from './mailer.service';
 import { StateService } from './state.service';
+import { countsFrom, RUN_HISTORY, RunHistoryStore, statusFor } from '../history/run-record';
 
 /**
  * One monitoring run for one regulator (port of main()).
@@ -32,6 +34,7 @@ export class MonitorService {
     private readonly content: ContentService,
     private readonly ai: AiService,
     private readonly mailer: MailerService,
+    @Inject(RUN_HISTORY) private readonly history: RunHistoryStore,
   ) {}
 
   listRegulators() {
@@ -44,22 +47,26 @@ export class MonitorService {
     }));
   }
 
-  async run(rawKey: string): Promise<RunResult> {
+  isRunning(key: string): boolean {
+    return this.running.has(key);
+  }
+
+  /**
+   * Run one regulator and record the run in the history (CLI or HTTP).
+   * `triggeredBy` is the signed-in user's email for web runs and
+   * "scheduler" for the CLI. The in-progress check and the claim on the
+   * regulator happen synchronously, before the first await.
+   */
+  async run(rawKey: string, opts: { triggeredBy?: string; runId?: string } = {}): Promise<RunResult> {
     const key = (rawKey ?? '').trim().toLowerCase();
     if (this.running.has(key)) {
       throw new ConflictException(`A run for '${key}' is already in progress`);
     }
     this.running.add(key);
-    try {
-      return await this.runOnce(key);
-    } finally {
-      this.running.delete(key);
-    }
-  }
 
-  private async runOnce(key: string): Promise<RunResult> {
-    const cfg = appConfig();
+    const startedAt = new Date();
     const result: RunResult = {
+      runId: opts.runId ?? randomUUID(),
       regulator: key,
       status: 'nothing-new',
       retrieved: 0,
@@ -70,8 +77,49 @@ export class MonitorService {
       classified: 0,
       relevant: 0,
       sentTitles: [],
+      routing: null,
+      testMode: appConfig().testMode,
     };
 
+    try {
+      const final = await this.runOnce(key, result);
+      if (final.status !== 'unknown-regulator') {
+        await this.record(final, startedAt, opts.triggeredBy, null);
+      }
+      return final;
+    } catch (e) {
+      await this.record(result, startedAt, opts.triggeredBy, e);
+      throw e;
+    } finally {
+      this.running.delete(key);
+    }
+  }
+
+  /** Append to the run history. A failure here is logged, never thrown. */
+  private async record(result: RunResult, startedAt: Date, triggeredBy: string | undefined, error: unknown) {
+    const outcome = error ? 'error' : result.status;
+    try {
+      await this.history.append({
+        id: result.runId,
+        regulator: result.regulator,
+        startedAt: startedAt.toISOString(),
+        finishedAt: new Date().toISOString(),
+        status: statusFor(outcome),
+        outcome,
+        counts: countsFrom(result),
+        titlesSent: result.sentTitles,
+        routing: result.routing,
+        testMode: result.testMode,
+        triggeredBy: triggeredBy || 'api',
+        error: error ? String((error as Error)?.message ?? error).slice(0, 1000) : null,
+      });
+    } catch (e) {
+      this.log.error(`Could not write run history (${this.history.kind}): ${(e as Error)?.message ?? String(e)}`);
+    }
+  }
+
+  private async runOnce(key: string, result: RunResult): Promise<RunResult> {
+    const cfg = appConfig();
     const reg = REGULATORS[key];
     if (!reg) {
       this.log.error(`Unknown REGULATOR '${key}'. Available: ${Object.keys(REGULATORS).sort().join(', ')}`);
@@ -197,7 +245,7 @@ export class MonitorService {
     }
 
     try {
-      await this.mailer.send(key, relevant, reg, reviewMode);
+      result.routing = await this.mailer.send(key, relevant, reg, reviewMode);
       recent.forEach((i) => seen.add(i.id));
       this.state.save(reg.stateFile, seen);
     } catch (e) {
