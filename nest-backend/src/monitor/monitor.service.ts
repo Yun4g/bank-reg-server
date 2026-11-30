@@ -37,16 +37,6 @@ export class MonitorService {
     @Inject(RUN_HISTORY) private readonly history: RunHistoryStore,
   ) {}
 
-  listRegulators() {
-    return Object.entries(REGULATORS).map(([key, r]) => ({
-      key,
-      country: r.country,
-      regulator: r.regulator,
-      subsidiary: r.subsidiary,
-      language: r.language,
-    }));
-  }
-
   isRunning(key: string): boolean {
     return this.running.has(key);
   }

@@ -10,12 +10,14 @@ import { JsonFetcher } from './fetchers/json.fetcher';
 import { ListingFetcher } from './fetchers/listing.fetcher';
 import { MailerService } from './mailer.service';
 import { MonitorController } from './monitor.controller';
+import { RegulatorsController } from '../regulators/regulators.controller';
+import { RunsController } from '../regulators/runs.controller';
 import { MonitorService } from './monitor.service';
 import { PdfService } from './pdf.service';
 import { StateService } from './state.service';
 
 @Module({
-  controllers: [MonitorController],
+  controllers: [MonitorController, RegulatorsController, RunsController],
   providers: [
     HttpClientService,
     FeedFetcher,
@@ -31,6 +33,6 @@ import { StateService } from './state.service';
     StateService,
     MonitorService,
   ],
-  exports: [MonitorService],
+  exports: [MonitorService, StateService],
 })
 export class MonitorModule {}

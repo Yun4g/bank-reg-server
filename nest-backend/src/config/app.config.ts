@@ -114,3 +114,8 @@ export const RSS_HEADERS: Record<string, string> = {
 };
 
 export const FONT = 'Arial, sans-serif';
+
+/** Tests only: forget the cached config so changed env vars are read again. */
+export function resetAppConfig(): void {
+  cached = null;
+}
