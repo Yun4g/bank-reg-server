@@ -5,7 +5,10 @@ import type { ColumnType, Generated } from 'kysely';
  * seen_<country>.json files, stays on disk and is not stored here.
  */
 
-type Timestamp = ColumnType<Date, Date | string | undefined, Date | string>;
+/** A timestamp that must be supplied on insert. */
+type Timestamp = ColumnType<Date, Date | string, Date | string>;
+/** A timestamp with a database default (optional on insert). */
+type DefaultTimestamp = ColumnType<Date, Date | string | undefined, Date | string>;
 /** jsonb: read as parsed JSON, written as a JSON string. */
 type Json<T> = ColumnType<T, string, string>;
 
@@ -18,8 +21,8 @@ export interface TenantsTable {
   slug: string;
   name: string;
   status: Generated<TenantStatus>;
-  created_at: Generated<Timestamp>;
-  updated_at: Generated<Timestamp>;
+  created_at: DefaultTimestamp;
+  updated_at: DefaultTimestamp;
 }
 
 /** A Microsoft Entra directory whose users may sign in to a tenant. */
@@ -28,7 +31,7 @@ export interface TenantDirectoriesTable {
   tenant_id: string;
   entra_tenant_id: string;
   label: string | null;
-  created_at: Generated<Timestamp>;
+  created_at: DefaultTimestamp;
 }
 
 export interface TenantUsersTable {
@@ -37,14 +40,14 @@ export interface TenantUsersTable {
   email: string;
   role: TenantRole;
   display_name: string | null;
-  created_at: Generated<Timestamp>;
+  created_at: DefaultTimestamp;
 }
 
 /** Which regulators a tenant can see. */
 export interface TenantRegulatorsTable {
   tenant_id: string;
   regulator_key: string;
-  created_at: Generated<Timestamp>;
+  created_at: DefaultTimestamp;
 }
 
 export interface RunsTable {
@@ -75,7 +78,7 @@ export interface AuditLogTable {
   action: string;
   tenant_id: string | null;
   details: Json<Record<string, unknown>>;
-  created_at: Generated<Timestamp>;
+  created_at: DefaultTimestamp;
 }
 
 export interface Database {
