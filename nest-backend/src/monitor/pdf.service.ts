@@ -7,12 +7,31 @@ import { errMsg } from '../common/text.utils';
  * where TypeScript would turn `import()` into `require()`, so the native
  * dynamic import is reached through Function to keep it a real import().
  */
-// eslint-disable-next-line @typescript-eslint/no-implied-eval
-const esmImport = new Function('s', 'return import(s)') as (s: string) => Promise<any>;
+const esmImport = new Function('s', 'return import(s)') as (s: string) => Promise<unknown>;
 
-let pdfjsPromise: Promise<any> | null = null;
-function pdfjs(): Promise<any> {
-  pdfjsPromise ??= esmImport('pdfjs-dist/legacy/build/pdf.mjs');
+/** The small part of the pdfjs-dist API this service uses. */
+interface PdfViewport {
+  width: number;
+  height: number;
+}
+interface PdfPage {
+  getTextContent(): Promise<{ items: Array<{ str?: string; hasEOL?: boolean }> }>;
+  getViewport(opts: { scale: number }): PdfViewport;
+  render(params: { canvasContext: unknown; canvas: unknown; viewport: PdfViewport }): { promise: Promise<void> };
+  cleanup(): void;
+}
+interface PdfDocument {
+  numPages: number;
+  getPage(n: number): Promise<PdfPage>;
+  destroy(): Promise<void>;
+}
+interface PdfJs {
+  getDocument(params: Record<string, unknown>): { promise: Promise<PdfDocument> };
+}
+
+let pdfjsPromise: Promise<PdfJs> | null = null;
+function pdfjs(): Promise<PdfJs> {
+  pdfjsPromise ??= esmImport('pdfjs-dist/legacy/build/pdf.mjs') as Promise<PdfJs>;
   return pdfjsPromise;
 }
 
@@ -44,7 +63,7 @@ export class PdfService {
         const page = await doc.getPage(n);
         const content = await page.getTextContent();
         let text = '';
-        for (const item of content.items as Array<{ str?: string; hasEOL?: boolean }>) {
+        for (const item of content.items) {
           if (typeof item.str !== 'string') continue;
           text += item.str + (item.hasEOL ? '\n' : ' ');
         }
@@ -106,7 +125,7 @@ export class PdfService {
           const ctx = canvas.getContext('2d');
           ctx.fillStyle = '#ffffff';
           ctx.fillRect(0, 0, canvas.width, canvas.height);
-          await page.render({ canvasContext: ctx as any, canvas: canvas as any, viewport }).promise;
+          await page.render({ canvasContext: ctx, canvas, viewport }).promise;
           const jpeg = await canvas.encode('jpeg', 80);
           blocks.push({
             type: 'image',
