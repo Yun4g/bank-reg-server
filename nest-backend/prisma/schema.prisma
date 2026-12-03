@@ -417,7 +417,7 @@ model Tenant {
   /// One or two sentences given to the AI so briefings fit the bank:
   /// 'Tier-1 commercial bank with retail, corporate and investment banking.'
   businessContext String?  @map("business_context")
-  /// Default team the briefings are written for: 'Group Compliance'.
+
   defaultAudience String?  @map("default_audience")
   /// 'active' | 'suspended'
   status          String   @default("active")
@@ -537,9 +537,8 @@ model SubscriptionRecipient {
   @@map("subscription_recipients")
 }
 
-// ============================================================================
-// 3. PROCESSING (shared, once per regulator)
-// ============================================================================
+
+
 
 /// One pass over one regulator's website. Shared by every subscriber.
 /// Tenants see a run only through their own deliveries, or when they asked
@@ -621,9 +620,6 @@ model Publication {
   @@map("publications")
 }
 
-// ============================================================================
-// 4. DELIVERY (per tenant)
-// ============================================================================
 
 /// One briefing email to one subscription. A run produces one Delivery per
 /// subscription that has something to receive.
