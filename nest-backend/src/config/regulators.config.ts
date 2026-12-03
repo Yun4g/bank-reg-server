@@ -1,17 +1,6 @@
 import { RegulatorConfig } from './regulator.types';
 
-/**
- * REGULATOR CONFIGURATION
- * -----------------------
- * One entry per subsidiary country. Adding a new country means adding an entry
- * here, not writing new code. This is a field-for-field port of the REGULATORS
- * dict in group_monitor.py; the reasoning behind each keyword list is kept in
- * the comments so nobody "simplifies" a hard-won rule away.
- *
- * Regex patterns are written with String.raw so they read exactly as they did
- * in the Python raw strings. They are compiled with the `s` and `i` flags
- * (Python re.S | re.I).
- */
+
 export const REGULATORS: Record<string, RegulatorConfig> = {
   ghana: {
     country: 'Ghana',
@@ -36,6 +25,7 @@ export const REGULATORS: Record<string, RegulatorConfig> = {
     // Procurement adverts are titled "Notice" just like directives, so they are
     // excluded before the instrument check. Never add bare "supply" or "tender".
     // Scam alerts are deliberately NOT excluded (fraud read-across value).
+   
     hardExcludeKeywords: [
       'competitive tendering',
       'invitation to bid', 'invitation for bid',
@@ -45,8 +35,7 @@ export const REGULATORS: Record<string, RegulatorConfig> = {
       'prequalification', 'pre-qualification',
       'tender document',
     ],
-    // Routine high-volume publications. Keep phrases specific: a bare "pricing"
-    // would swallow "Prohibition of Pricing ... in Foreign Currency".
+    
     noiseKeywords: [
       'gold coin', 'gold-coin',
       'treasury bill', 't-bill auction', 'bills results',
@@ -63,7 +52,7 @@ export const REGULATORS: Record<string, RegulatorConfig> = {
 
   kenya: {
     country: 'Kenya',
-    // CONFIRM THE LEGAL ENTITY NAME with Group Office before go-live.
+    
     subsidiary: 'Access Bank Kenya Plc',
     regulator: 'Central Bank of Kenya',
     shortName: 'CBK Kenya',
@@ -97,8 +86,6 @@ export const REGULATORS: Record<string, RegulatorConfig> = {
     shortName: 'BoB',
     baseUrl: 'https://www.bankofbotswana.bw',
     feeds: [],
-    // Two sources: the (nearly dormant) circulars page and the press releases
-    // page, where public notices with regulatory weight are now published.
     listingPages: [
       {
         listingPage: 'https://www.bankofbotswana.bw/index.php/content/circulars-and-directives',
@@ -106,8 +93,7 @@ export const REGULATORS: Record<string, RegulatorConfig> = {
         listingTableMode: false,
       },
       {
-        // Table mode: ISO <time> date, title, English PDF, Setswana PDF.
-        // Only the first PDF per row is taken so the translation is not a duplicate.
+
         listingPage: 'https://www.bankofbotswana.bw/index.php/press-releases',
         listingTableMode: true,
         listingTitleCellMarker: 'views-field-title',

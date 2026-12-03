@@ -24,7 +24,7 @@ export function regulatorOr404(raw: string): string {
   return key;
 }
 
-/** A GUID in any version (Entra tenant IDs and run IDs). */
+/** A GUID in any version (tenant, user and run IDs). */
 export const guid = z
   .string()
   .trim()

@@ -11,13 +11,11 @@ export interface RegulatorStatus {
   regulator: string;
   inProgress: boolean;
   lastRun: RunRecord | null;
-  /** Items in this server's seen_<country>.json, or null if it cannot be read. */
   seenCount: number | null;
-  /** Whether runs started from this server are capped at 3 items. */
   testMode: boolean;
 }
 
-/** Read-only regulator endpoints. All need the API token. */
+
 @Controller('regulators')
 export class RegulatorsController {
   private readonly log = new Logger('Regulators');

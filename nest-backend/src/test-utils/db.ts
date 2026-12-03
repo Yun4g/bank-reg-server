@@ -1,5 +1,5 @@
-import { sql } from 'kysely';
-import { createDb, Db, migrateToLatest } from '../db/database';
+import { createDb, Db } from '../db/database';
+import { migrateToLatest } from '../db/migrate-runner';
 import { RunRecord } from '../history/run-record';
 
 /**
@@ -10,14 +10,35 @@ import { RunRecord } from '../history/run-record';
 export const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL ?? '';
 export const describeIfDb = TEST_DATABASE_URL ? describe : describe.skip;
 
+/**
+ * The tests truncate tables, so they must never reach the real database.
+ * Refuses when TEST_DATABASE_URL names the same server and database as
+ * DATABASE_URL, whatever its query parameters: a `schema` or `search_path`
+ * option is NOT isolation, because the Prisma driver adapter ignores it and
+ * connects to the default schema.
+ */
+export function assertSeparateTestDatabase(testUrl: string, appUrl: string | undefined): void {
+  if (!appUrl) return;
+  const id = (u: string) => {
+    const x = new URL(u);
+    return `${x.hostname.toLowerCase()}:${x.port || '5432'}${x.pathname}`;
+  };
+  if (id(testUrl) === id(appUrl)) {
+    throw new Error(
+      'TEST_DATABASE_URL points at the same database as DATABASE_URL. The integration tests wipe the database, ' +
+        'so they need a separate, disposable database (a schema or search_path option is not enough).',
+    );
+  }
+}
+
 export async function openTestDb(): Promise<Db> {
-  const db = createDb(TEST_DATABASE_URL);
-  await migrateToLatest(db);
-  return db;
+  assertSeparateTestDatabase(TEST_DATABASE_URL, process.env.DATABASE_URL);
+  await migrateToLatest(TEST_DATABASE_URL);
+  return createDb(TEST_DATABASE_URL);
 }
 
 export async function wipe(db: Db): Promise<void> {
-  await sql`truncate audit_log, runs, tenant_regulators, tenant_users, tenant_directories, tenants cascade`.execute(db);
+  await db.$executeRaw`truncate audit_log, runs, consumed_tokens, regulator_requests, subscription_publications, deliveries, publications, subscription_recipients, keyword_rules, tenant_branding, tenant_regulators, tenant_users, tenants, regulator_sources, regulator_jurisdictions, regulator_monitors, regulators, countries cascade`;
 }
 
 let counter = 0;
@@ -41,4 +62,13 @@ export function makeRun(overrides: Partial<RunRecord> = {}): RunRecord {
     error: null,
     ...overrides,
   };
+}
+
+/** The `rm_session=<jwt>` pair from a response's Set-Cookie header, for the next request's Cookie header. */
+export function sessionCookieOf(res: { headers: Record<string, unknown> }): string {
+  const raw = res.headers['set-cookie'];
+  const list = Array.isArray(raw) ? (raw as string[]) : typeof raw === 'string' ? [raw] : [];
+  const found = list.find((c) => c.startsWith('rm_session='));
+  if (!found) throw new Error('No rm_session cookie in the response');
+  return found.split(';')[0];
 }

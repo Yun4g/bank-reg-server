@@ -15,3 +15,6 @@ seen_*.json
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Generated Prisma client (npm install / npm run build regenerate it)
+src/generated/

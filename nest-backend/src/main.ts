@@ -5,18 +5,13 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { appConfig } from './config/app.config';
 import { FileLogger } from './common/file-logger';
-import { createDb, migrateToLatest } from './db/database';
+import { migrateToLatest } from './db/migrate-runner';
 
-/**
- * HTTP server. Refuses to start without MONITOR_API_TOKEN, because every
- * endpoint except GET /health is protected by it, and without DATABASE_URL,
- * because tenants, users and run history live in PostgreSQL. Pending
- * migrations are applied before listening (set MIGRATE_ON_START=false to
- * skip). The CLI (cli.ts) does not go through here and needs neither.
- */
+
 async function bootstrap() {
   const logger = new FileLogger(appConfig().logFile);
   const token = process.env.MONITOR_API_TOKEN ?? '';
+ 
   if (!token.trim()) {
     logger.error(
       'MONITOR_API_TOKEN is not set. The HTTP API will not start without it. ' +
@@ -38,13 +33,8 @@ async function bootstrap() {
     process.exit(1);
   }
   if ((process.env.MIGRATE_ON_START ?? 'true').toLowerCase() !== 'false') {
-    const db = createDb(databaseUrl);
-    try {
-      const applied = await migrateToLatest(db);
-      if (applied.length) new Logger('Bootstrap').log(`Applied migrations: ${applied.join(', ')}`);
-    } finally {
-      await db.destroy();
-    }
+    const applied = await migrateToLatest(databaseUrl);
+    if (applied.length) new Logger('Bootstrap').log(`Applied migrations: ${applied.join(', ')}`);
   }
 
   const app = await NestFactory.create(AppModule, { logger });

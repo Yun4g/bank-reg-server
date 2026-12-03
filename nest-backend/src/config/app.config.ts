@@ -1,15 +1,4 @@
-/**
- * GENERAL CONFIGURATION (port of CONFIG and SUBSIDIARY_MAILBOXES).
- *
- * Read lazily, so that `dotenv/config` (imported first in main.ts / cli.ts)
- * has populated process.env before anything is read.
- */
 
-/**
- * Each subsidiary's own mailing list. With subsidiary routing on, that
- * country's emails go TO this address with Group Internal Audit in CC.
- * A blank entry falls back to GROUP_RECIPIENTS (still with the CC).
- */
 export const SUBSIDIARY_MAILBOXES: Record<string, string> = {
   angola: 'dai@ACCESSBANKPLC.com',
   botswana: 'botswanainternalaudit@accessbankplc.com',
@@ -41,7 +30,6 @@ export const SUBSIDIARY_MAILBOXES: Record<string, string> = {
   tanzania: 'internalaudittanzania@accessbankplc.com',
   zambia: 'ZambiaInternalAudit2@ACCESSBANKPLC.com',
   namibia: 'Henriette.Kido@ACCESSBANK.na; Jason.Shaanika@accessbank.na',
-  // No subsidiary list supplied yet: falls back to GROUP_RECIPIENTS.
   uk: '',
 };
 
@@ -77,8 +65,6 @@ export function appConfig(): AppConfig {
     powerAutomateUrl: env.POWER_AUTOMATE_URL ?? '',
     recipients: env.GROUP_RECIPIENTS ?? '',
     reviewRecipients: env.GROUP_REVIEW_RECIPIENTS || env.GROUP_RECIPIENTS || '',
-    // ON from handover (October 2026). Set SUBSIDIARY_ROUTING=false to send
-    // everything to GROUP_RECIPIENTS only.
     subsidiaryRouting: (env.SUBSIDIARY_ROUTING ?? 'true').toLowerCase() === 'true',
     groupCc: env.GROUP_CC ?? 'InternalAudit@ACCESSBANKPLC.com',
     testMode: (env.TEST_MODE ?? 'false').toLowerCase() === 'true',
@@ -86,13 +72,11 @@ export function appConfig(): AppConfig {
     daysLookback: 90,
     maxPdfChars: 20000,
     bulkThreshold: 5,
-    // Scanned reading: pages are capped and rendered no larger than 1568px on
-    // the long edge, beyond which the vision model gains no further detail.
     scannedMaxPages: 8,
     scannedImageLongEdge: 1568,
     stateDir: env.STATE_DIR || '.',
     logFile: env.LOG_FILE || 'group_monitor.log',
-    // Brand colours, consistent with the Nigerian monitors
+
     primaryColor: '#003E7E',
     primaryLight: '#dbeafe',
     footerBg: '#1e3a5f',

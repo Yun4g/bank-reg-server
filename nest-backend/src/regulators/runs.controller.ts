@@ -5,17 +5,16 @@ import { RUN_HISTORY, RunHistoryStore, RunRecord } from '../history/run-record';
 
 const listQuery = z.object({
   regulator: z.string().optional(),
-  /** Comma-separated keys, used by the web app to scope to a tenant's regulators. */
   regulators: z.string().optional(),
   limit: z.coerce.number().int('must be a whole number').min(1).max(200).default(50),
 });
 
-/** Run history endpoints. All need the API token. */
+
 @Controller('runs')
 export class RunsController {
   constructor(@Inject(RUN_HISTORY) private readonly history: RunHistoryStore) {}
 
-  /** GET /runs?regulator=ghana&limit=50 (newest first; limit 1-200, default 50). */
+
   @Get()
   async list(@Query() query: Record<string, unknown>): Promise<RunRecord[]> {
     const q = parseOr400(listQuery, query);

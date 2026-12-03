@@ -1,0 +1,708 @@
+// PostgreSQL schema for the multi-tenant regulatory intelligence platform.
+//
+// The schema is split into four areas:
+//
+//   1. PLATFORM CATALOGUE  (managed by platform admins, never by a bank)
+//      Directory:  Country, Regulator, RegulatorJurisdiction, RegulatorSource,
+//                  RegulatorRequest (who the regulators are; searchable by banks)
+//      Monitoring: RegulatorMonitor, KeywordRule (global + regulator layers)
+//                  (how to read a regulator's website; platform-only)
+//
+//   2. TENANTS  (what a bank supplies at onboarding)
+//      Tenant, TenantBranding, TenantUser,
+//      Subscription (one bank entity <-> one regulator), SubscriptionRecipient,
+//      KeywordRule (optional tenant layer)
+//
+//   3. PROCESSING  (shared work, done once per regulator)
+//      Run, Publication
+//      Fetching, filtering, classifying and the AI analysis happen once per
+//      publication, however many banks subscribe to that regulator.
+//      Publication replaces the seen_<regulator>.json files.
+//
+//   4. DELIVERY  (per tenant)
+//      Delivery (one email to one subscription),
+//      SubscriptionPublication (what each subscription decided per publication;
+//      the per-tenant "already processed" list)
+//
+//   + AUTH / AUDIT: ConsumedToken (used magic-link ids), AuditLog.
+//     Sessions, sign-in links and invitations are signed JWTs (JWT_SECRET);
+//     the session travels in an HttpOnly cookie and is not stored.
+//
+// Conventions:
+//   - Database names are snake_case (@map / @@map); the client uses camelCase.
+//   - Columns created by 0_init / 1_magic_link_auth stay text + CHECK constraint
+//     (status, role, kind). Columns added from 2_multi_tenant onward use Prisma
+//     enums so migrate dev generates them and the client is typed.
+//
+// Change the schema with `npm run migrate:dev -- --name <change>`, which writes a
+// new folder under prisma/migrations. Never edit a migration that has shipped.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// Directory status: is this regulator listed for banks?
+enum RegulatorStatus {
+  draft
+  active
+  inactive
+}
+
+/// Can the platform collect this regulator's publications?
+enum MonitoringStatus {
+  not_configured
+  configured
+  testing
+  ready
+  failed
+}
+
+enum RegulatorCategory {
+  central_bank
+  banking_supervisor
+  prudential_authority
+  securities_regulator
+  insurance_regulator
+  pension_regulator
+  financial_intelligence_unit
+  aml_supervisor
+  payments_regulator
+  deposit_insurer
+  microfinance_supervisor
+  other_financial_supervisor
+  /// Tax and revenue authority (e.g. Nigeria Revenue Service). Not a financial
+  /// supervisor, but banks must follow its rules (withholding, VAT, CRS/FATCA reporting).
+  tax_authority
+}
+
+enum JurisdictionType {
+  national
+  regional
+  international
+}
+
+enum VerificationStatus {
+  /// Not checked.
+  unverified
+  /// Listed by a current authoritative directory and its website answered.
+  verified
+  /// Something is doubtful; a person must check it (see reviewNote).
+  needs_review
+}
+
+enum RegulatorRequestStatus {
+  pending
+  investigating
+  approved
+  rejected
+  already_exists
+}
+
+enum KeywordKind {
+  require
+  hard_exclude
+  instrument
+  noise
+}
+
+enum RuleScope {
+  global
+  regulator
+  tenant
+}
+
+enum RuleEffect {
+  add
+  suppress
+}
+
+enum KeywordMatch {
+  contains
+  word
+}
+
+enum RecipientType {
+  to
+  cc
+}
+
+enum RunTrigger {
+  schedule
+  manual
+  cli
+}
+
+
+enum TanantRole {
+  admin
+  viewer
+}
+
+/// Has this person accepted their invitation?
+enum TenantUserStatus {
+  /// Added by an admin; has not yet accepted the emailed invitation.
+  invited
+  /// Accepted the invitation; may sign in with a magic link.
+  active
+  /// Access withdrawn; cannot sign in or accept invitations.
+  disabled
+}
+
+
+
+enum PublicationStatus {
+  baseline
+  aged_out
+  /// Year in the title older than the regulator's yearLookback.
+  year_filtered
+  /// Failed the regulator's `require` keywords.
+  not_required
+  hard_excluded
+  noise
+  /// AI said not relevant.
+  irrelevant
+  /// Relevant: content read and analysed.
+  relevant
+}
+
+enum ContentSource {
+  none
+  pdf
+  scan
+  page
+}
+
+/// What one subscription did with one publication.
+enum SubscriptionDecision {
+  sent
+  review
+  /// Excluded by the bank's own keyword rules.
+  tenant_excluded
+  /// Not relevant at platform level and not rescued by a bank rule.
+  not_relevant
+  /// Published before the bank subscribed; recorded, never sent.
+  before_subscription
+}
+
+enum DeliveryStatus {
+  pending
+  sent
+  failed
+}
+
+/// ISO 3166-1 country. Filled by `npm run regulators:import`.
+model Country {
+  /// 'NG'
+  iso2      String   @id @db.Char(2)
+  /// 'NGA'
+  iso3      String   @unique @db.Char(3)
+  /// Standardised English short name: 'Nigeria'
+  name      String   @unique
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  regulators    Regulator[]
+  jurisdictions RegulatorJurisdiction[]
+  requests      RegulatorRequest[]
+
+  @@map("countries")
+}
+
+
+
+model Regulator {
+  key                 String              @id
+
+  name                String
+  nameEnglish         String?             @map("name_english")
+
+
+  shortName           String?             @map("short_name")
+ 
+  aliases             String[]
+
+  countryIso2         String?             @map("country_iso2") @db.Char(2)
+
+  subJurisdiction     String?             @map("sub_jurisdiction")
+  jurisdictionType    JurisdictionType    @default(national) @map("jurisdiction_type")
+
+  category            RegulatorCategory
+
+  functions           RegulatorCategory[]
+  description         String?
+
+  website             String?
+
+  publicationLanguage String?             @map("publication_language")
+
+  status             RegulatorStatus    @default(draft)
+
+  monitoringStatus   MonitoringStatus   @default(not_configured) @map("monitoring_status")
+  verificationStatus VerificationStatus @default(unverified) @map("verification_status")
+  lastVerifiedAt     DateTime?          @map("last_verified_at") @db.Timestamptz(6)
+
+  reviewNote         String?            @map("review_note")
+
+  updatedBy String   @default("import") @map("updated_by")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  country       Country?                @relation(fields: [countryIso2], references: [iso2], onDelete: Restrict)
+  jurisdictions RegulatorJurisdiction[]
+  sources       RegulatorSource[]
+  monitor       RegulatorMonitor?
+  requests      RegulatorRequest[]
+  subscriptions Subscription[]
+  keywordRules  KeywordRule[]
+  publications  Publication[]
+
+  @@index([countryIso2], map: "regulators_country")
+  @@index([status, monitoringStatus], map: "regulators_status")
+  @@index([category], map: "regulators_category")
+  @@map("regulators")
+}
+
+/// Every country a regulator covers. A national regulator has one row; ESMA
+/// has 27. Country searches read this table, so regional bodies are found too.
+model RegulatorJurisdiction {
+  regulatorKey String @map("regulator_key")
+  countryIso2  String @map("country_iso2") @db.Char(2)
+
+  regulator Regulator @relation(fields: [regulatorKey], references: [key], onDelete: Cascade)
+  country   Country   @relation(fields: [countryIso2], references: [iso2], onDelete: Restrict)
+
+  @@id([regulatorKey, countryIso2])
+  @@index([countryIso2], map: "regulator_jurisdictions_country")
+  @@map("regulator_jurisdictions")
+}
+
+
+model RegulatorSource {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  regulatorKey  String    @map("regulator_key")
+
+  sourceName    String    @map("source_name")
+  sourceUrl     String?   @map("source_url")
+
+  listedAs      String[]  @map("listed_as")
+  listedWebsite String?   @map("listed_website")
+  discoveredAt  DateTime  @default(now()) @map("discovered_at") @db.Timestamptz(6)
+  verifiedAt    DateTime? @map("verified_at") @db.Timestamptz(6)
+  note          String?
+
+  regulator Regulator @relation(fields: [regulatorKey], references: [key], onDelete: Cascade)
+
+  @@unique([regulatorKey, sourceName], map: "regulator_sources_unique")
+  @@map("regulator_sources")
+}
+
+/// MONITORING CONFIGURATION: how the platform reads one regulator's website.
+/// Platform-only and technical; never returned to tenants. A regulator with no
+/// row here is in the directory but not monitored. (The 16 production
+/// regulators are still configured in src/config/regulators.config.ts.)
+model RegulatorMonitor {
+  regulatorKey      String   @id @map("regulator_key")
+  /// { baseUrl, feeds[], listingPage(s), listing patterns, jsonSources[], caBundle, ... }
+  source            Json     @default("{}")
+  silentFirstRun    Boolean  @default(true) @map("silent_first_run")
+  yearLookback      Int?     @map("year_lookback")
+  daysLookback      Int      @default(90) @map("days_lookback")
+  readScanned       Boolean  @default(false) @map("read_scanned")
+  noPageFallback    Boolean  @default(false) @map("no_page_fallback")
+  maxPdfChars       Int?     @map("max_pdf_chars")
+  scannedMaxPages   Int?     @map("scanned_max_pages")
+  bulkThreshold     Int      @default(5) @map("bulk_threshold")
+  useGlobalKeywords Boolean  @default(true) @map("use_global_keywords")
+  scheduleCron      String?  @map("schedule_cron")
+  scheduleTimezone  String   @default("UTC") @map("schedule_timezone")
+  regulatorRole     String?  @map("regulator_role")
+  flagColors        String[] @map("flag_colors")
+  footerNote        String?  @map("footer_note")
+  legacyStateFile   String?  @map("legacy_state_file")
+  updatedBy         String   @default("import") @map("updated_by")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  regulator Regulator @relation(fields: [regulatorKey], references: [key], onDelete: Cascade)
+
+  @@map("regulator_monitors")
+}
+
+model RegulatorRequest {
+  id                String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId          String                 @map("tenant_id") @db.Uuid
+  /// Email of the person who asked (from the session).
+  requestedBy       String                 @map("requested_by")
+  countryIso2       String                 @map("country_iso2") @db.Char(2)
+  requestedName     String                 @map("requested_name")
+  /// Lower case, accents and punctuation removed: finds duplicate requests.
+  normalizedName    String                 @map("normalized_name")
+  requestedWebsite  String?                @map("requested_website")
+  requestedCategory RegulatorCategory?     @map("requested_category")
+  description       String?
+  status            RegulatorRequestStatus @default(pending)
+  /// Shown to the tenant: e.g. the reason for a rejection.
+  adminNotes        String?                @map("admin_notes")
+  /// The directory regulator this request resolved to (approved or already_exists).
+  regulatorKey      String?                @map("regulator_key")
+  /// Findings from assisted discovery, for the admin to review. Never auto-applied.
+  discovery         Json?
+  reviewedBy        String?                @map("reviewed_by")
+  reviewedAt        DateTime?              @map("reviewed_at") @db.Timestamptz(6)
+  createdAt         DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime               @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant    Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  country   Country    @relation(fields: [countryIso2], references: [iso2], onDelete: Restrict)
+  regulator Regulator? @relation(fields: [regulatorKey], references: [key], onDelete: SetNull)
+
+  @@index([tenantId, createdAt(sort: Desc)], map: "regulator_requests_tenant")
+  @@index([status, createdAt(sort: Desc)], map: "regulator_requests_status")
+  @@index([countryIso2, normalizedName], map: "regulator_requests_name")
+  @@map("regulator_requests")
+}
+
+/// One keyword in one layer.
+///
+///   scope = global     -> regulatorKey null, tenantId null
+///   scope = regulator  -> regulatorKey set,  tenantId null
+///   scope = tenant     -> tenantId set; regulatorKey null (all the bank's
+///                         regulators) or set (one regulator)
+///
+/// Effective list for (kind, regulator, tenant), applied in order:
+///   global adds - global suppresses
+///   + regulator adds - regulator suppresses
+///   + tenant adds - tenant suppresses
+/// (The migration adds a CHECK that enforces the scope/column combinations.)
+
+model KeywordRule {
+  id           String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  scope        RuleScope
+  regulatorKey String?      @map("regulator_key")
+  tenantId     String?      @map("tenant_id") @db.Uuid
+  kind         KeywordKind
+  effect       RuleEffect   @default(add)
+  keyword      String
+  match        KeywordMatch @default(contains)
+  /// Why it exists, shown to admins: 'CBN posts MPC communiques weekly'.
+  note         String?
+  active       Boolean      @default(true)
+  createdBy    String       @map("created_by")
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  regulator Regulator? @relation(fields: [regulatorKey], references: [key], onDelete: Cascade)
+  tenant    Tenant?    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([scope, regulatorKey, tenantId, kind, keyword, effect], map: "keyword_rules_unique")
+  @@index([regulatorKey, kind], map: "keyword_rules_regulator")
+  @@index([tenantId, kind], map: "keyword_rules_tenant")
+  @@map("keyword_rules")
+}
+
+model Tenant {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  slug            String   @unique
+  /// Display name: 'Access Bank'
+  name            String
+  /// Registered group name: 'Access Holdings Plc'
+  legalName       String?  @map("legal_name")
+  /// Home country, ISO alpha-2: 'NG'
+  hqCountryCode   String?  @map("hq_country_code") @db.Char(2)
+  /// One or two sentences given to the AI so briefings fit the bank:
+  /// 'Tier-1 commercial bank with retail, corporate and investment banking.'
+  businessContext String?  @map("business_context")
+  /// Default team the briefings are written for: 'Group Compliance'.
+  defaultAudience String?  @map("default_audience")
+  /// 'active' | 'suspended'
+  status          String   @default("active")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  branding          TenantBranding?
+  users             TenantUser[]
+  subscriptions     Subscription[]
+  keywordRules      KeywordRule[]
+  deliveries        Delivery[]
+  manualRuns        Run[]
+  auditLog          AuditLog[]
+  regulatorRequests RegulatorRequest[]
+
+  @@map("tenants")
+}
+
+/// How this bank's emails look. One row per tenant (optional; defaults apply).
+model TenantBranding {
+  tenantId       String   @id @map("tenant_id") @db.Uuid
+  /// Shown in the email header and signature: 'Access Bank'.
+  displayName    String?  @map("display_name")
+  /// HTTPS URL of a PNG/SVG logo.
+  logoUrl        String?  @map("logo_url")
+  /// '#RRGGBB'
+  primaryColor   String?  @map("primary_color")
+  secondaryColor String?  @map("secondary_color")
+  footerText     String?  @map("footer_text")
+  /// Prefix added to every subject line, e.g. '[Access Reg Watch]'.
+  subjectPrefix  String?  @map("subject_prefix")
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@map("tenant_branding")
+}
+
+model TenantUser {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  email       String
+
+  role        TanantRole
+
+  displayName String?  @map("display_name")
+
+  status      TenantUserStatus @default(invited)
+  /// When the latest invitation was issued. Invitation JWTs carry this value,
+  /// so re-sending an invitation invalidates the earlier link.
+  invitedAt   DateTime?        @map("invited_at") @db.Timestamptz(6)
+  /// When the invitation was accepted.
+  activatedAt DateTime?        @map("activated_at") @db.Timestamptz(6)
+
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, email])
+  @@map("tenant_users")
+}
+
+/// One bank entity watching one regulator. This is what the bank fills in at
+/// onboarding, once per country it operates in:
+///
+///   Country           -> from the chosen regulator (regulator.countryCode)
+///   Legal entity      -> entityName     'Access Bank Limited'
+///   Regulator         -> regulatorKey   'cbn'
+///   Briefing language -> briefingLanguage 'en'
+///   Recipients        -> SubscriptionRecipient rows
+///
+/// Kept on the existing tenant_regulators table so current rows carry over.
+
+model Subscription {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId         String   @map("tenant_id") @db.Uuid
+  regulatorKey     String   @map("regulator_key")
+
+  /// The bank's legal entity supervised by this regulator.
+  entityName       String?  @map("entity_name")
+  /// Language the briefing is written in (ISO 639-1). Defaults to English.
+  briefingLanguage String   @default("en") @map("briefing_language")
+  /// Team the briefing is addressed to; falls back to tenant.defaultAudience.
+  audience         String?  @map("audience")
+  /// Paused subscriptions keep their recipients but receive nothing.
+  active           Boolean  @default(true)
+  /// Publications first seen before this moment are never sent to this
+  /// subscription (no flood of old circulars when a bank joins).
+  activeFrom       DateTime @default(now()) @map("active_from") @db.Timestamptz(6)
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  tenant     Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  regulator  Regulator                 @relation(fields: [regulatorKey], references: [key], onDelete: Restrict)
+  recipients SubscriptionRecipient[]
+  decisions  SubscriptionPublication[]
+  deliveries Delivery[]
+
+  @@unique([tenantId, regulatorKey], map: "subscriptions_tenant_regulator")
+  @@index([regulatorKey, active], map: "subscriptions_regulator_active")
+  @@map("tenant_regulators")
+}
+
+/// An email address that receives one subscription's briefings.
+model SubscriptionRecipient {
+  id             String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  subscriptionId String        @map("subscription_id") @db.Uuid
+  /// Always lower case.
+  email          String
+  type           RecipientType @default(to)
+  /// Optional label: 'Compliance', 'Internal Audit'.
+  label          String?
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@unique([subscriptionId, email], map: "subscription_recipients_unique")
+  @@map("subscription_recipients")
+}
+
+// ============================================================================
+// 3. PROCESSING (shared, once per regulator)
+// ============================================================================
+
+/// One pass over one regulator's website. Shared by every subscriber.
+/// Tenants see a run only through their own deliveries, or when they asked
+/// for it (triggeredByTenantId).
+model Run {
+  id                  String     @id @db.Uuid
+  /// Regulator key. No foreign key, so history survives a regulator's removal.
+  regulator           String
+  startedAt           DateTime   @map("started_at") @db.Timestamptz(6)
+  finishedAt          DateTime   @map("finished_at") @db.Timestamptz(6)
+  /// 'success' | 'failed' | 'review'
+  status              String
+  outcome             String
+  trigger             RunTrigger @default(schedule)
+  /// Email of the person who asked, 'scheduler', or 'api'.
+  triggeredBy         String     @map("triggered_by")
+  /// Set when a bank user pressed "Run now".
+  triggeredByTenantId String?    @map("triggered_by_tenant_id") @db.Uuid
+  retrieved           Int        @default(0)
+  alreadySeen         Int        @default(0) @map("already_seen")
+  newItems            Int        @default(0) @map("new_items")
+  agedOut             Int        @default(0) @map("aged_out")
+  yearFiltered        Int        @default(0) @map("year_filtered")
+  classified          Int        @default(0)
+  relevant            Int        @default(0)
+  /// Number of Delivery rows (emails) this run produced.
+  deliveriesCount     Int        @default(0) @map("deliveries_count")
+  testMode            Boolean    @default(false) @map("test_mode")
+  error               String?
+
+  /// DEPRECATED, single-organisation era. Kept so old rows stay readable.
+  /// New runs leave these empty; recipients live on Delivery.
+  titlesSent Json    @default("[]") @map("titles_sent")
+  routingTo  String? @map("routing_to")
+  routingCc  String? @map("routing_cc")
+
+  triggeredByTenant Tenant?       @relation(fields: [triggeredByTenantId], references: [id], onDelete: SetNull)
+  publications      Publication[]
+  deliveries        Delivery[]
+
+  @@index([startedAt(sort: Desc)], map: "runs_started")
+  @@index([regulator, startedAt(sort: Desc)], map: "runs_regulator_started")
+  @@map("runs")
+}
+
+/// Every publication ever seen on a regulator's site, with the shared verdict.
+/// The unique (regulatorKey, externalId) pair is the global "seen list" that
+/// replaces seen_<regulator>.json.
+model Publication {
+  id             String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  regulatorKey   String            @map("regulator_key")
+  /// Stable identity from the fetcher: the link without a trailing slash.
+  externalId     String            @map("external_id")
+  title          String
+  /// English title when the original is French/Portuguese.
+  titleEnglish   String?           @map("title_english")
+  link           String
+  /// Date shown on the site, if any.
+  publishedAt    DateTime?         @map("published_at") @db.Timestamptz(6)
+  categories     String[]
+  status         PublicationStatus
+  /// Which rule or model decided: 'instrument:circular', 'noise:exchange rate', 'ai: ...'
+  statusReason   String?           @map("status_reason")
+  contentSource  ContentSource?    @map("content_source")
+  /// Shared AI analysis: { summary, learning_points[], call_to_action[] }.
+  /// Generated once, reused for every subscriber.
+  analysis       Json?
+  analysedAt     DateTime?         @map("analysed_at") @db.Timestamptz(6)
+  firstSeenAt    DateTime          @default(now()) @map("first_seen_at") @db.Timestamptz(6)
+  firstSeenRunId String?           @map("first_seen_run_id") @db.Uuid
+
+  regulator    Regulator                 @relation(fields: [regulatorKey], references: [key], onDelete: Restrict)
+  firstSeenRun Run?                      @relation(fields: [firstSeenRunId], references: [id], onDelete: SetNull)
+  decisions    SubscriptionPublication[]
+
+  @@unique([regulatorKey, externalId], map: "publications_regulator_external")
+  @@index([regulatorKey, firstSeenAt(sort: Desc)], map: "publications_regulator_seen")
+  @@index([status], map: "publications_status")
+  @@map("publications")
+}
+
+// ============================================================================
+// 4. DELIVERY (per tenant)
+// ============================================================================
+
+/// One briefing email to one subscription. A run produces one Delivery per
+/// subscription that has something to receive.
+model Delivery {
+  id             String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  runId          String?        @map("run_id") @db.Uuid
+  /// Null once the subscription is removed; the history row stays.
+  subscriptionId String?        @map("subscription_id") @db.Uuid
+  /// Copied from the subscription so tenant filtering is one indexed column.
+  tenantId       String         @map("tenant_id") @db.Uuid
+  status         DeliveryStatus @default(pending)
+  /// Bulk batch: sent to the bank's review recipients with a warning banner.
+  reviewMode     Boolean        @default(false) @map("review_mode")
+  subject        String
+  /// Snapshot of who it went to at send time.
+  toRecipients   String[]       @map("to_recipients")
+  ccRecipients   String[]       @map("cc_recipients")
+  attempts       Int            @default(0)
+  error          String?
+  sentAt         DateTime?      @map("sent_at") @db.Timestamptz(6)
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  run          Run?                      @relation(fields: [runId], references: [id], onDelete: SetNull)
+  subscription Subscription?             @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  tenant       Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  items        SubscriptionPublication[]
+
+  @@index([tenantId, createdAt(sort: Desc)], map: "deliveries_tenant_created")
+  @@index([status], map: "deliveries_status")
+  @@map("deliveries")
+}
+
+/// What one subscription decided about one publication. The primary key makes
+/// it the per-tenant "already processed" list: a bank never receives the same
+/// publication twice, and a new bank never receives the back catalogue.
+model SubscriptionPublication {
+  subscriptionId   String               @map("subscription_id") @db.Uuid
+  publicationId    String               @map("publication_id") @db.Uuid
+  decision         SubscriptionDecision
+  /// e.g. 'tenant hard_exclude: treasury bill'
+  reason           String?
+  /// Set when decision is sent/review.
+  deliveryId       String?              @map("delivery_id") @db.Uuid
+  /// Optional briefing rewritten for this bank (name, audience, language).
+  /// Null = the shared Publication.analysis was used.
+  tailoredAnalysis Json?                @map("tailored_analysis")
+  decidedAt        DateTime             @default(now()) @map("decided_at") @db.Timestamptz(6)
+
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  publication  Publication  @relation(fields: [publicationId], references: [id], onDelete: Cascade)
+  delivery     Delivery?    @relation(fields: [deliveryId], references: [id], onDelete: SetNull)
+
+  @@id([subscriptionId, publicationId])
+  @@index([deliveryId], map: "subscription_publications_delivery")
+  @@map("subscription_publications")
+}
+
+
+model AuditLog {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  actor     String
+  action    String
+  tenantId  String?  @map("tenant_id") @db.Uuid
+  details   Json     @default("{}")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  tenant    Tenant?  @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt(sort: Desc)], map: "audit_log_created")
+  @@map("audit_log")
+}
+/// Magic sign-in links are signed JWTs and are not stored. To make each link
+/// work once, its random `jti` is recorded here when it is used; a second use
+/// finds the row and is refused. Rows are useless without the signed JWT and
+/// are deleted once the link would have expired anyway.
+model ConsumedToken {
+  jti       String   @id
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+  usedAt    DateTime @default(now()) @map("used_at") @db.Timestamptz(6)
+
+  @@index([expiresAt], map: "consumed_tokens_expires")
+  @@map("consumed_tokens")
+}

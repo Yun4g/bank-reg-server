@@ -1,13 +1,15 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
+import { AuthModule } from './auth/auth.module';
 import { DatabaseModule } from './db/database.module';
 import { HistoryModule } from './history/history.module';
 import { MonitorModule } from './monitor/monitor.module';
+import { RegulatorDirectoryModule } from './regulators/regulator-directory.module';
 import { ApiTokenGuard } from './security/api-token.guard';
 import { TenantsModule } from './tenants/tenants.module';
 
 @Module({
-  imports: [DatabaseModule, HistoryModule, MonitorModule, TenantsModule],
+  imports: [DatabaseModule, AuthModule, HistoryModule, MonitorModule, TenantsModule, RegulatorDirectoryModule],
   providers: [{ provide: APP_GUARD, useClass: ApiTokenGuard }],
 })
 export class AppModule {}

@@ -1,11 +1,7 @@
 import { Global, Inject, Logger, Module, OnApplicationShutdown, Optional } from '@nestjs/common';
 import { createDb, DB, Db } from './database';
 
-/**
- * Provides the Kysely instance under the DB token, or null when DATABASE_URL
- * is unset (the CLI can run without a database). Migrations are applied by
- * main.ts at HTTP start-up and by `npm run migrate`, never by the CLI.
- */
+
 @Global()
 @Module({
   providers: [
@@ -24,7 +20,7 @@ export class DatabaseModule implements OnApplicationShutdown {
 
   async onApplicationShutdown() {
     if (this.db) {
-      await this.db.destroy().catch((e: unknown) => new Logger('Database').error(String(e)));
+      await this.db.$disconnect().catch((e: unknown) => new Logger('Database').error(String(e)));
     }
   }
 }

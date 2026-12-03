@@ -1,31 +1,29 @@
-import { Selectable } from 'kysely';
 import { Db } from '../db/database';
-import { RunsTable } from '../db/schema';
+import { RunStatus } from '../db/schema';
+import { Run } from '../generated/prisma/client';
 import { MAX_RUNS, RunHistoryStore, RunListQuery, RunRecord } from './run-record';
 
-const iso = (d: Date | string) => (d instanceof Date ? d : new Date(d)).toISOString();
-
-function toRecord(row: Selectable<RunsTable>): RunRecord {
+function toRecord(row: Run): RunRecord {
   return {
     id: row.id,
     regulator: row.regulator,
-    startedAt: iso(row.started_at),
-    finishedAt: iso(row.finished_at),
-    status: row.status,
+    startedAt: row.startedAt.toISOString(),
+    finishedAt: row.finishedAt.toISOString(),
+    status: row.status as RunStatus,
     outcome: row.outcome,
     counts: {
       retrieved: row.retrieved,
-      alreadySeen: row.already_seen,
-      newItems: row.new_items,
-      agedOut: row.aged_out,
-      yearFiltered: row.year_filtered,
+      alreadySeen: row.alreadySeen,
+      newItems: row.newItems,
+      agedOut: row.agedOut,
+      yearFiltered: row.yearFiltered,
       classified: row.classified,
       relevant: row.relevant,
     },
-    titlesSent: Array.isArray(row.titles_sent) ? row.titles_sent : [],
-    routing: row.routing_to === null ? null : { to: row.routing_to, cc: row.routing_cc ?? '' },
-    testMode: row.test_mode,
-    triggeredBy: row.triggered_by,
+    titlesSent: Array.isArray(row.titlesSent) ? row.titlesSent.filter((t): t is string => typeof t === 'string') : [],
+    routing: row.routingTo === null ? null : { to: row.routingTo, cc: row.routingCc ?? '' },
+    testMode: row.testMode,
+    triggeredBy: row.triggeredBy,
     error: row.error,
   };
 }
@@ -37,51 +35,51 @@ export class PostgresRunHistoryStore implements RunHistoryStore {
   constructor(private readonly db: Db) {}
 
   async append(r: RunRecord): Promise<void> {
-    await this.db.transaction().execute(async (trx) => {
-      await trx
-        .insertInto('runs')
-        .values({
+    await this.db.$transaction(async (tx) => {
+      await tx.run.create({
+        data: {
           id: r.id,
           regulator: r.regulator,
-          started_at: r.startedAt,
-          finished_at: r.finishedAt,
+          startedAt: new Date(r.startedAt),
+          finishedAt: new Date(r.finishedAt),
           status: r.status,
           outcome: r.outcome,
           retrieved: r.counts.retrieved,
-          already_seen: r.counts.alreadySeen,
-          new_items: r.counts.newItems,
-          aged_out: r.counts.agedOut,
-          year_filtered: r.counts.yearFiltered,
+          alreadySeen: r.counts.alreadySeen,
+          newItems: r.counts.newItems,
+          agedOut: r.counts.agedOut,
+          yearFiltered: r.counts.yearFiltered,
           classified: r.counts.classified,
           relevant: r.counts.relevant,
-          titles_sent: JSON.stringify(r.titlesSent),
-          routing_to: r.routing?.to ?? null,
-          routing_cc: r.routing?.cc ?? null,
-          test_mode: r.testMode,
-          triggered_by: r.triggeredBy,
+          titlesSent: r.titlesSent,
+          routingTo: r.routing?.to ?? null,
+          routingCc: r.routing?.cc ?? null,
+          testMode: r.testMode,
+          triggeredBy: r.triggeredBy,
           error: r.error,
-        })
-        .execute();
-      await trx
-        .deleteFrom('runs')
-        .where('id', 'in', (qb) =>
-          qb.selectFrom('runs').select('id').orderBy('started_at', 'desc').orderBy('id').offset(MAX_RUNS).limit(1_000_000),
-        )
-        .execute();
+        },
+      });
+      const stale = await tx.run.findMany({
+        select: { id: true },
+        orderBy: [{ startedAt: 'desc' }, { id: 'asc' }],
+        skip: MAX_RUNS,
+      });
+      if (stale.length) await tx.run.deleteMany({ where: { id: { in: stale.map((s) => s.id) } } });
     });
   }
 
   async list(query: RunListQuery): Promise<RunRecord[]> {
-    let q = this.db.selectFrom('runs').selectAll().orderBy('started_at', 'desc').limit(query.limit);
-    if (query.regulators) {
-      if (!query.regulators.length) return [];
-      q = q.where('regulator', 'in', query.regulators);
-    }
-    return (await q.execute()).map(toRecord);
+    if (query.regulators && !query.regulators.length) return [];
+    const rows = await this.db.run.findMany({
+      where: query.regulators ? { regulator: { in: query.regulators } } : undefined,
+      orderBy: { startedAt: 'desc' },
+      take: query.limit,
+    });
+    return rows.map(toRecord);
   }
 
   async get(id: string): Promise<RunRecord | null> {
-    const row = await this.db.selectFrom('runs').selectAll().where('id', '=', id).executeTakeFirst();
+    const row = await this.db.run.findUnique({ where: { id } });
     return row ? toRecord(row) : null;
   }
 }

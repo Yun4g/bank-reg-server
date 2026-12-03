@@ -15,11 +15,7 @@ const IS_PUBLIC = 'monitor:isPublic';
 /** Marks a route that does not need the API token (only GET /health). */
 export const Public = () => SetMetadata(IS_PUBLIC, true);
 
-/**
- * Constant-time token comparison. Both values are hashed first so that the
- * comparison takes the same time whatever their lengths, and so the length of
- * the real token is not leaked either.
- */
+
 export function tokensMatch(provided: string, expected: string): boolean {
   if (!expected) return false;
   const a = createHash('sha256').update(provided, 'utf8').digest();
@@ -27,11 +23,7 @@ export function tokensMatch(provided: string, expected: string): boolean {
   return timingSafeEqual(a, b);
 }
 
-/**
- * Global guard: every route needs `x-api-token: <MONITOR_API_TOKEN>` unless it
- * is marked @Public(). Fails closed: with no token configured, every protected
- * route is refused (main.ts also refuses to start in that state).
- */
+
 @Injectable()
 export class ApiTokenGuard implements CanActivate {
   constructor(private readonly reflector: Reflector) {}

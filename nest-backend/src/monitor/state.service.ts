@@ -8,6 +8,9 @@ import { appConfig } from '../config/app.config';
  * (seen_ghana.json, ...). Same file format as the Python version (a sorted
  * JSON array, 2-space indent), so existing state carries over unchanged.
  */
+
+
+
 @Injectable()
 export class StateService {
   private file(stateFile: string): string {

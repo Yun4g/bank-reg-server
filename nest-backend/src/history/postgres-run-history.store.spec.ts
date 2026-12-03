@@ -12,7 +12,7 @@ describeIfDb('PostgresRunHistoryStore (needs TEST_DATABASE_URL)', () => {
     store = new PostgresRunHistoryStore(db);
   });
   beforeEach(() => wipe(db));
-  afterAll(() => db.destroy());
+  afterAll(() => db.$disconnect());
 
   it('round-trips a full record', async () => {
     const run = makeRun({

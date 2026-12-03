@@ -10,10 +10,8 @@ export interface RegulatorSummary {
   subsidiary: string;
   shortName: string;
   language: string;
-  /** Where items come from: JSON data feed, RSS feed(s), or scraped HTML listing page(s). */
   sourceType: 'json' | 'rss' | 'listing';
   sources: string[];
-  /** Listing pages used when every RSS feed fails. */
   fallbackSources: string[];
   flags: {
     silentFirstRun: boolean;
@@ -26,7 +24,7 @@ export interface RegulatorSummary {
   };
   keywordCounts: { instrument: number; noise: number; hardExclude: number; required: number };
   flagColors: string[];
-  /** The subsidiary mailbox, masked (j***@domain.com). */
+ 
   mailboxMasked: string[];
 }
 
@@ -35,7 +33,6 @@ function listingPages(reg: RegulatorConfig): string[] {
   return reg.listingPage ? [reg.listingPage] : [];
 }
 
-/** A read-only view of one regulator's configuration, with no secrets. */
 export function summarize(key: string): RegulatorSummary {
   const reg = REGULATORS[key];
   let sourceType: RegulatorSummary['sourceType'];

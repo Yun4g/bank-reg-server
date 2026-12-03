@@ -5,12 +5,7 @@ import { RegulatorConfig } from '../config/regulator.types';
 import { errMsg, parseModelJson } from '../common/text.utils';
 import { Analysis, ExtractedContent, MonitorItem } from './item.types';
 
-/**
- * The two Claude calls the monitor makes, via the official Anthropic SDK:
- *   isRelevant() - yes/no relevance for ambiguous titles only
- *   analyse()    - the briefing (summary, learning points, actions)
- * Both fail safe: an unreachable AI keeps the item rather than losing it.
- */
+
 @Injectable()
 export class AiService {
   private readonly log = new Logger('AI');
@@ -26,7 +21,7 @@ export class AiService {
     return (block?.text ?? '').trim();
   }
 
-  /** Returns true when the item should be kept. Defaults to true on any failure. */
+
   async isRelevant(item: MonitorItem, reg: RegulatorConfig): Promise<boolean> {
     const prompt = `You are a banking compliance analyst at the group office of a Nigerian bank with subsidiaries across Africa. The ${reg.regulator} (${reg.country}) has published this item. Decide whether it is RELEVANT for the Group Internal Audit team monitoring ${reg.subsidiary}.
 

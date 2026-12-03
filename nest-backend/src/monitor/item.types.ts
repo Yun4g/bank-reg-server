@@ -1,17 +1,14 @@
 import type Anthropic from '@anthropic-ai/sdk';
 
-/** One publication found on a regulator's site. */
+
 export interface MonitorItem {
-  /** Stable identity used in the seen list: the link without a trailing slash. */
   id: string;
   title: string;
   link: string;
-  /** Naive (wall-clock) date stored as a UTC Date, or null when the source has none. */
   date: Date | null;
-  /** dd/mm/yyyy or "" */
   dateStr: string;
   categories: string[];
-  /** Filled in after analysis. */
+
   ai?: Analysis;
 }
 
@@ -29,15 +26,14 @@ export interface Analysis {
   no_content?: boolean;
 }
 
-/** Who an email went to. */
+
 export interface EmailRouting {
   to: string;
   cc: string;
 }
 
-/** What a run did, returned by the HTTP API and logged by the CLI. */
+
 export interface RunResult {
-  /** Same id as the run's entry in the run history. */
   runId: string;
   regulator: string;
   status:
@@ -56,7 +52,6 @@ export interface RunResult {
   classified: number;
   relevant: number;
   sentTitles: string[];
-  /** Set only when an email was sent. */
   routing: EmailRouting | null;
   testMode: boolean;
 }

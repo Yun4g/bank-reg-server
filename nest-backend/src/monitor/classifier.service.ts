@@ -8,6 +8,8 @@ const containsAny = (title: string, keywords: string[] | undefined) => {
   return (keywords ?? []).some((k) => t.includes(k));
 };
 
+
+
 /**
  * Decides whether an item goes to the team (port of classify_item).
  *
@@ -22,13 +24,15 @@ const containsAny = (title: string, keywords: string[] | undefined) => {
  * can never be silently discarded by a broad noise keyword. Steps 1 and 2 are
  * the two deliberate exceptions; both are kept narrow and every drop is logged.
  */
+
+
 @Injectable()
 export class ClassifierService {
   private readonly log = new Logger('Classifier');
 
   constructor(private readonly ai: AiService) {}
 
-  /** For high-volume regulators, a title must contain a supervisory keyword at all. */
+
   passesRequiredKeywords(title: string, reg: RegulatorConfig): boolean {
     if (!reg.requireKeywords?.length) return true;
     return containsAny(title, reg.requireKeywords);

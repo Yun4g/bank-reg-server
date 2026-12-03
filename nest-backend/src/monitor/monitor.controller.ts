@@ -15,11 +15,7 @@ export interface RunStarted {
   status: 'started';
 }
 
-/**
- * HTTP API. Every route except GET /health requires the header
- * `x-api-token: <MONITOR_API_TOKEN>` (enforced by the global ApiTokenGuard).
- * The scheduled GitHub Actions jobs use the CLI (dist/cli.js) instead.
- */
+
 @Controller()
 export class MonitorController {
   private readonly log = new Logger('MonitorApi');
@@ -32,14 +28,7 @@ export class MonitorController {
     return { status: 'ok' };
   }
 
-  /**
-   * Run one regulator.
-   *   ?wait=true (default)  waits for the run and returns its summary (200).
-   *   ?wait=false           starts it and returns { runId } at once (202);
-   *                         follow it with GET /regulators/:key/status.
-   * 409 if a run for this regulator is already in progress.
-   * `x-triggered-by` (optional) is the email of the person who asked for it.
-   */
+
   @Post('monitor/:regulator/run')
   @HttpCode(200)
   async run(
@@ -59,7 +48,7 @@ export class MonitorController {
       throw new ConflictException(`A run for '${key}' is already in progress`);
     }
     const runId = randomUUID();
-    // No await between the check above and this call, so nothing can slip in.
+
     this.monitor.run(key, { triggeredBy, runId }).catch((e: unknown) => {
       this.log.error(`Background run ${runId} for ${key} failed: ${(e as Error)?.message ?? String(e)}`);
     });

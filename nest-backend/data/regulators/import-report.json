@@ -1,0 +1,86 @@
+{
+  "generatedAt": "2026-12-02T22:03:50.641Z",
+  "dryRun": false,
+  "datasetVersion": "2026-12-02",
+  "changes": {
+    "countries": {
+      "created": 0,
+      "updated": 0,
+      "unchanged": 195,
+      "preserved": 0
+    },
+    "regulators": {
+      "created": 0,
+      "updated": 0,
+      "unchanged": 469,
+      "preserved": 0
+    },
+    "jurisdictionsAdded": 0,
+    "sources": {
+      "created": 0,
+      "updated": 0,
+      "unchanged": 1216,
+      "preserved": 0
+    },
+    "preserved": []
+  },
+  "dataset": {
+    "countries": 195,
+    "regulators": 469,
+    "byCategory": {
+      "financial_intelligence_unit": 186,
+      "securities_regulator": 125,
+      "central_bank": 102,
+      "banking_supervisor": 33,
+      "insurance_regulator": 8,
+      "other_financial_supervisor": 6,
+      "prudential_authority": 5,
+      "pension_regulator": 3,
+      "deposit_insurer": 1
+    },
+    "byJurisdictionType": {
+      "national": 463,
+      "regional": 6
+    },
+    "byStatus": {
+      "active": 439,
+      "draft": 30
+    },
+    "byMonitoringStatus": {
+      "not_configured": 453,
+      "ready": 16
+    },
+    "byVerificationStatus": {
+      "verified": 300,
+      "needs_review": 169
+    },
+    "websitesAnswered": 384,
+    "noWebsite": 16,
+    "sources": {
+      "website-check": 450,
+      "egmont-group-members": 186,
+      "iosco-members": 162,
+      "fi-ee-foreign-authorities": 149,
+      "bcbs-members": 78,
+      "fi-se-foreign-authorities": 69,
+      "bis-member-central-banks": 63,
+      "eba-competent-authorities": 33,
+      "existing-monitoring-config": 16,
+      "official-website": 6,
+      "platform-admin-request": 4
+    }
+  },
+  "database": {
+    "countries": 195,
+    "regulators": 469,
+    "jurisdictions": 539,
+    "sources": 1216,
+    "checks": {
+      "regulatorsSameNameAndJurisdiction": [],
+      "duplicateSources": [],
+      "regulatorsWithoutSource": [],
+      "regulatorsWithoutJurisdiction": [],
+      "readyWithoutMonitoringConfig": []
+    }
+  }
+}

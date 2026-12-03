@@ -12,19 +12,11 @@ import { MailerService } from './mailer.service';
 import { StateService } from './state.service';
 import { countsFrom, RUN_HISTORY, RunHistoryStore, statusFor } from '../history/run-record';
 
-/**
- * One monitoring run for one regulator (port of main()).
- *
- *   fetch -> drop already-seen -> age filter -> year filter -> classify
- *         -> bulk safeguard -> read + analyse -> email -> save seen list
- *
- * State is only saved after a successful send, so a failed send means the
- * same items are retried next run rather than lost.
- */
+
 @Injectable()
 export class MonitorService {
   private readonly log = new Logger('Monitor');
-  /** Prevents two overlapping runs for the same regulator (HTTP + cron). */
+  
   private readonly running = new Set<string>();
 
   constructor(
@@ -41,12 +33,7 @@ export class MonitorService {
     return this.running.has(key);
   }
 
-  /**
-   * Run one regulator and record the run in the history (CLI or HTTP).
-   * `triggeredBy` is the signed-in user's email for web runs and
-   * "scheduler" for the CLI. The in-progress check and the claim on the
-   * regulator happen synchronously, before the first await.
-   */
+
   async run(rawKey: string, opts: { triggeredBy?: string; runId?: string } = {}): Promise<RunResult> {
     const key = (rawKey ?? '').trim().toLowerCase();
     if (this.running.has(key)) {

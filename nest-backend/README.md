@@ -173,10 +173,12 @@ nest-backend/
 │   │   ├── text.utils.ts            Python-compatible urljoin/quote/dates/regex helpers
 │   │   └── file-logger.ts           Logs to console and group_monitor.log
 │   ├── security/api-token.guard.ts  x-api-token check on every route but /health
-│   ├── db/                          PostgreSQL (Kysely): schema, migrations, `npm run migrate`
+│   ├── db/                          Prisma client factory, migration runner, `npm run migrate`
+│   ├── generated/prisma/            Generated Prisma client (git-ignored; `npm install` creates it)
 │   ├── history/                     Run history stores (Postgres / runs.json)
 │   ├── regulators/                  /regulators and /runs endpoints, config summaries
-│   ├── tenants/                     Tenants, users, directories, audit; /admin and /identity
+│   ├── tenants/                     Tenants, users, audit; /admin
+│   ├── auth/                        Magic-link sign-in and sessions; /auth
 │   └── monitor/
 │       ├── monitor.service.ts       ★ The run pipeline (steps 1–8) + run recording
 │       ├── monitor.controller.ts    /health and POST /monitor/:regulator/run
@@ -251,6 +253,25 @@ The HTTP server **refuses to start** unless both `MONITOR_API_TOKEN` and
 starts listening (set `MIGRATE_ON_START=false` to skip that and run
 `npm run migrate` yourself). The CLI needs neither variable.
 
+#### Database (Prisma)
+
+The database is accessed with [Prisma](https://www.prisma.io/) 7 through the
+`pg` driver adapter. The tables are defined in `prisma/schema.prisma`; the
+SQL that creates them lives in `prisma/migrations/`. `npm install` and
+`npm run build` generate the typed client into `src/generated/prisma`.
+
+| Command | What it does |
+|---|---|
+| `npm run migrate` | Apply pending migrations to `DATABASE_URL` (`prisma migrate deploy`) |
+| `npm run migrate:dev -- --name <change>` | After editing `schema.prisma`: write a new migration and apply it to a development database |
+| `npm run db:generate` | Regenerate the client after editing `schema.prisma` |
+| `npm run db:studio` | Browse the data in Prisma Studio |
+
+A database created before the move to Prisma (it has a `kysely_migration`
+table) already has the `0_init` schema. The migration runner marks `0_init`
+as applied there instead of running it, so there is nothing to do by hand.
+Never edit a migration that has shipped; add a new one.
+
 **Token rule:** every endpoint except `GET /health` requires the header
 `x-api-token: <MONITOR_API_TOKEN>` and returns **401** without it. Tokens
 are compared in constant time. The web app (`../web`) is the only intended
@@ -276,16 +297,18 @@ return **400**.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/identity?email=&tid=` | Which tenant and role a signed-in person has (404 = no access). The Entra directory `tid` decides the tenant, and the email must be a user of it |
-| GET / POST | `/admin/tenants` | List tenants / onboard one (name, slug, Entra directories, regulators, first admins) in one transaction |
+| POST | `/auth/magic-link` | `{email, kind}` with kind `tenant` or `platform`. Emails a one-time sign-in link if the address has access through that screen. Always 202, so it never reveals who is registered |
+| POST | `/auth/verify` | `{token}` from the link -> `{sessionToken, expiresAt, kind}`. Each link works once (401 if used or expired) |
+| GET | `/auth/session` | Header `x-session-token`. Who the session belongs to and what they may see, re-checked on every call (401 = not signed in) |
+| POST | `/auth/logout` | Header `x-session-token`. Ends the session |
+| GET / POST | `/admin/tenants` | List tenants / onboard one (name, slug, regulators, first admins) in one transaction |
 | GET / PATCH | `/admin/tenants/:id` | Details / rename, suspend or re-activate |
 | PUT | `/admin/tenants/:id/regulators` | Set the regulators a tenant can see |
-| POST / DELETE | `/admin/tenants/:id/directories[/:directoryId]` | Add / remove an Entra directory |
 | POST / PATCH / DELETE | `/admin/tenants/:id/users[/:userId]` | Add a user, change their role (admin/viewer), remove them. A tenant always keeps at least one admin (409) |
 | GET | `/admin/audit?limit=&tenantId=` | Audit log of every change above |
 
 Every write needs `x-actor: <email>`, which is stored in the audit log.
-Duplicate slugs and directories already in use return **409**.
+Duplicate slugs return **409**.
 
 ### Run history
 
@@ -411,7 +434,7 @@ circulars.
 - **Email:** regulator and AI text is HTML-escaped. It looks the same, but a
   `<` or `&` in a title can no longer break the layout.
 - **Extras:** an HTTP API (token-protected), run history, multi-tenant access
-  data in PostgreSQL for the web console, a summary object returned from each run, and a
+  data in PostgreSQL (via Prisma) for the web console, a summary object returned from each run, and a
   guard against overlapping runs.
 
 ## 5. Things noticed while testing (live, read-only, no emails sent)

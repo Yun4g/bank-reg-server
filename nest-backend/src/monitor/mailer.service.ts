@@ -5,14 +5,7 @@ import { RegulatorConfig } from '../config/regulator.types';
 import { EmailRouting, MonitorItem } from './item.types';
 import { EmailBuilderService } from './email-builder.service';
 
-/**
- * Sends the email by posting it to a Power Automate flow (port of send).
- *
- * Routing rules:
- *   Review emails -> review list only, no CC.
- *   Routing OFF   -> GROUP_RECIPIENTS only, no CC.
- *   Routing ON    -> TO the subsidiary's own list, CC Group Internal Audit.
- */
+
 @Injectable()
 export class MailerService {
   private readonly log = new Logger('Mailer');

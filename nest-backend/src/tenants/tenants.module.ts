@@ -1,9 +1,13 @@
 import { Module } from '@nestjs/common';
-import { IdentityController, TenantsAdminController } from './tenants.controller';
+import { AuthModule } from '../auth/auth.module';
+import { TenantProfileController } from './tenant-profile.controller';
+import { TenantProfileService } from './tenant-profile.service';
+import { TenantsAdminController } from './tenants.controller';
 import { TenantsService } from './tenants.service';
 
 @Module({
-  controllers: [TenantsAdminController, IdentityController],
-  providers: [TenantsService],
+  imports: [AuthModule],
+  controllers: [TenantsAdminController, TenantProfileController],
+  providers: [TenantsService, TenantProfileService],
 })
 export class TenantsModule {}
