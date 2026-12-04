@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Headers, Param, Patch, Post, Put, Query } from '@nestjs/common';
+import { Body,BadRequestException, Controller, Delete, Get, Headers, Param, Patch, Post, Put, Query, UseInterceptors, UploadedFile } from '@nestjs/common';
 import { email, guid, parseOr400 } from '../common/validation';
 import {
   addUserSchema,
@@ -13,7 +13,11 @@ import {
 } from './tenant.types';
 import { TenantsService } from './tenants.service';
 import { CreateTenantDto } from './dto/create-tenant.dto';
-import { Public } from 'src/security/api-token.guard';
+import { BrandingSchema } from './dto/tanant-branding.dto';
+import { CurrentViewer, RequireSession } from 'src/auth/session.guard';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
+import { Viewer } from 'src/auth/auth.types';
 
 
 @Controller('admin')
@@ -40,6 +44,7 @@ export class TenantsAdminController {
   get(@Param('id') id: string): Promise<TenantDetail> {
     return this.tenants.get(parseOr400(guid, id));
   }
+
 
   @Patch('tenants/:id')
   update(@Param('id') id: string, @Body() body: unknown, @Headers('x-actor') actor?: string): Promise<TenantDetail> {
@@ -83,4 +88,44 @@ export class TenantsAdminController {
     const q = parseOr400(auditQuerySchema, query);
     return this.tenants.auditLog(q.limit, q.tenantId);
   }
+
+  @Post('Logo')
+  @RequireSession('tenant-admin')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: {
+        fileSize: 2 * 1024 * 1024, // 2MB
+      },
+      fileFilter: (req, file, callback) => {
+        const allowed = [
+          'image/png',
+          'image/jpeg',
+          'image/webp',
+        ];
+
+        if (!allowed.includes(file.mimetype)) {
+          return callback(
+            new BadRequestException('Unsupported image format'),
+            false,
+          );
+        }
+
+        callback(null, true);
+      },
+    }),
+  )
+  async uploadLogoFile(
+     @CurrentViewer() viewer: Viewer,
+      @UploadedFile() file: Express.Multer.File,
+  ){
+    return this.tenants.uploadLogoFile(file, viewer.tenant?.id ?? '');
+   }
+
+  @Post('/branding')
+   tanantBranding(@Body() body: unknown) {
+    const b = parseOr400(BrandingSchema, body);
+    return this.tenants.addTenantBranding(b);
+
+   }
 }

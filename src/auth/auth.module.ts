@@ -10,7 +10,6 @@ import { MagicLinkMailer } from './magic-link.mailer';
 import { SessionGuard } from './session.guard';
 
 @Module({
-  // The key and options are passed per call (see AuthTokens).
   imports: [JwtModule.register({})],
   controllers: [AuthController, InvitationsController],
   providers: [AuthTokens, AuthService, InvitationService, MagicLinkMailer, EmailService, SessionGuard],

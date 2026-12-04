@@ -1,11 +1,7 @@
 import { CATEGORY_LABEL, DirectoryEntry } from './directory.types';
 import { fold, initials, queryTokens } from './names';
 
-/**
- * Pure search over directory entries: every query word must appear in the
- * entry's searchable text (names, aliases, initials, countries, category
- * labels). Results are ranked, then sorted by name.
- */
+
 
 export interface Searchable {
   entry: DirectoryEntry;
@@ -49,7 +45,6 @@ export function searchEntries(items: Searchable[], q: string | undefined): Searc
   const matched = tokens.length
     ? items.filter((s) => {
         const h = haystack(s);
-        // Very short tokens (country codes, initials) must start a word; longer ones may appear anywhere.
         return tokens.every((t) => (t.length <= 3 ? h.includes(` ${t}`) : h.includes(t)));
       })
     : items;

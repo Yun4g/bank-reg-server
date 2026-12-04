@@ -439,15 +439,15 @@ model Tenant {
 /// How this bank's emails look. One row per tenant (optional; defaults apply).
 model TenantBranding {
   tenantId       String   @id @map("tenant_id") @db.Uuid
-  /// Shown in the email header and signature: 'Access Bank'.
+
   displayName    String?  @map("display_name")
-  /// HTTPS URL of a PNG/SVG logo.
+
   logoUrl        String?  @map("logo_url")
-  /// '#RRGGBB'
+
   primaryColor   String?  @map("primary_color")
   secondaryColor String?  @map("secondary_color")
   footerText     String?  @map("footer_text")
-  /// Prefix added to every subject line, e.g. '[Access Reg Watch]'.
+
   subjectPrefix  String?  @map("subject_prefix")
   updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 

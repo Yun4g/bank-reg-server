@@ -4,11 +4,7 @@ import { z } from 'zod';
 import { CATEGORIES } from './directory.types';
 import { normaliseName } from './names';
 
-/**
- * The regulator directory dataset in data/regulators/. Identity only: the
- * strict schemas reject scraper settings (feeds, patterns, keywords...).
- * See docs/REGULATOR_DIRECTORY.md for how the dataset is built and refreshed.
- */
+
 
 export const DATA_DIR = path.resolve(__dirname, '..', '..', '..', 'data', 'regulators');
 
@@ -84,11 +80,7 @@ export function loadDataset(): Dataset {
   return dataset;
 }
 
-/**
- * Cross-record checks: unique keys and countries, no regulator twice in the
- * same jurisdiction, consistent jurisdictions and roles, and every production
- * monitoring key present and marked ready (and nothing else marked ready).
- */
+
 export function validateDataset(d: Dataset, monitoredKeys: string[]): string[] {
   const errors: string[] = [];
   const dupes = <T>(items: T[], key: (x: T) => string, what: string) => {

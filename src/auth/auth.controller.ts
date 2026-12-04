@@ -9,7 +9,6 @@ import { clearSessionCookie, readSessionCookie, setSessionCookie } from './sessi
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
 
-  /** Emails a sign-in link (a JWT). Always 202, so it does not reveal who has access. */
   @Post('magic-link')
   @HttpCode(202)
   async requestLink(@Body() body: unknown): Promise<{ ok: true }> {

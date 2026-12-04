@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Inject,
   Injectable,
@@ -13,11 +14,14 @@ import {
   AddUserInput,
   AuditEntry,
   CreateTenantInput,
+  TenantBrandingResponse,
   TenantDetail,
   TenantSummary,
   UpdateTenantInput,
   UpdateUserInput,
 } from './tenant.types';
+import { BrandingDto } from './dto/tanant-branding.dto';
+import { CloudinaryService } from 'src/cloudinary/cloudinary.service';
 
 
 function conflictFrom(e: unknown): never {
@@ -38,6 +42,7 @@ export class TenantsService {
   constructor(
     @Inject(DB) private readonly maybeDb: Db | null,
     private readonly invitations: InvitationService,
+    private readonly cloudinary: CloudinaryService,
   ) {}
 
   private get db(): Db {
@@ -212,7 +217,9 @@ export class TenantsService {
     await this.db.$transaction(async (tx) => {
       const user = await tx.tenantUser.findFirst({ where: { id: userId, tenantId: id } });
       if (!user) throw new NotFoundException('User not found.');
+   
       if (user.role === 'admin' && input.role === 'viewer') await this.assertNotLastAdmin(tx, id);
+     
       await tx.tenantUser.update({
         where: { id: userId },
         data: {
@@ -252,6 +259,44 @@ export class TenantsService {
       details: r.details as Record<string, unknown>,
       createdAt: r.createdAt.toISOString(),
     }));
+  }
+
+
+  async uploadLogoFile(file: Express.Multer.File, tenantId: string){
+         if (!file) throw new BadRequestException('No file uploaded.'); 
+        const result = await this.cloudinary.uploadLogo(file, tenantId);
+        return result;
+  } 
+
+
+  addTenantBranding(input: BrandingDto): Promise<TenantBrandingResponse> {
+    return this.db.$transaction(async (tx) => {
+      const createdBranding = await tx.tenantBranding.create({
+        data: {
+          tenantId: input.tenantId,
+          displayName: input.displayName,
+          primaryColor: input.primaryColor,
+          secondaryColor: input.secondaryColor,
+          footerText: input.footerText,
+          subjectPrefix: input.subjectPrefix,
+          logoUrl: input.logoUrl ?? null,
+        },
+      });
+
+      const auditDetails = {
+        tenantId: input.tenantId,
+        displayName: input.displayName,
+        primaryColor: input.primaryColor,
+        secondaryColor: input.secondaryColor,
+        footerText: input.footerText,
+        subjectPrefix: input.subjectPrefix,
+        logoUrl: input.logoUrl ?? null,
+      };
+
+      await this.audit(tx, 'system', 'tenant.branding_added', input.tenantId, auditDetails);
+
+      return createdBranding;
+    });
   }
 
   private async requireTenant(id: string) {

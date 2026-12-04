@@ -5,6 +5,7 @@ import { AppModule } from '../app.module';
 import { AuthService } from '../auth/auth.service';
 import { SessionResult, Viewer } from '../auth/auth.types';
 import { resetAppConfig } from '../config/app.config';
+import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 import { DirectoryService } from './directory/directory.service';
 import { RegulatorDiscoveryService } from './requests/discovery.service';
 import { RegulatorRequestsService } from './requests/requests.service';
@@ -45,11 +46,23 @@ const fakeRequests = {
   list: record('list'), get: record('get'), investigate: record('investigate'), approve: record('approve'),
   reject: record('reject'), markExisting: record('markExisting'),
 };
-const fakeDirectory = {
-  search: record('search'), get: record('get'), countries: record('countries'),
+const fakeDirectory = { search: record('search'), get: record('get'), countries: record('countries') };
+const fakeSubscriptions = {
   listSubscriptions: record('listSubscriptions'), subscribe: record('subscribe'), unsubscribe: record('unsubscribe'),
+  getSubscription: record('getSubscription'), updateSubscription: record('updateSubscription'),
+  listRecipients: record('listRecipients'), addRecipient: record('addRecipient'), replaceRecipients: record('replaceRecipients'),
+  updateRecipient: record('updateRecipient'), removeRecipient: record('removeRecipient'),
 };
+/** A recipient id in URLs. */
+const RCP = '00000000-0000-4000-8000-0000000000c1';
 const fakeDiscovery = { discover: record('discover') };
+
+/** A valid POST /me/subscriptions body. */
+const ghanaSubscription = {
+  regulatorKey: 'ghana',
+  audience: 'Group Compliance',
+  recipients: [{ email: 'Compliance@bank-a.test' }],
+};
 
 describe('Regulator directory and requests: authorization', () => {
   let app: INestApplication;
@@ -64,6 +77,8 @@ describe('Regulator directory and requests: authorization', () => {
     return {
       get: (url: string) => wrap(api.get(url)),
       post: (url: string, body: object = {}) => wrap(api.post(url)).send(body),
+      put: (url: string, body: object = {}) => wrap(api.put(url)).send(body),
+      patch: (url: string, body: object = {}) => wrap(api.patch(url)).send(body),
       delete: (url: string) => wrap(api.delete(url)),
     };
   };
@@ -77,6 +92,7 @@ describe('Regulator directory and requests: authorization', () => {
       .overrideProvider(AuthService).useValue(new FakeAuth())
       .overrideProvider(RegulatorRequestsService).useValue(fakeRequests)
       .overrideProvider(DirectoryService).useValue(fakeDirectory)
+      .overrideProvider(SubscriptionsService).useValue(fakeSubscriptions)
       .overrideProvider(RegulatorDiscoveryService).useValue(fakeDiscovery)
       .compile();
     app = moduleRef.createNestApplication({ logger: false });
@@ -146,15 +162,73 @@ describe('Regulator directory and requests: authorization', () => {
 
   it('lets only tenant admins request regulators or change subscriptions; viewers can read', async () => {
     await as('tenant-viewer').post('/me/regulator-requests', { countryIso2: 'JP', requestedName: 'Some Agency' }).expect(403);
-    await as('tenant-viewer').post('/me/subscriptions', { regulatorKey: 'ghana' }).expect(403);
+    await as('tenant-viewer').post('/me/subscriptions', ghanaSubscription).expect(403);
     await as('tenant-viewer').get('/me/regulator-requests').expect(200);
     await as('tenant-viewer').get('/me/subscriptions').expect(200);
-    await as('tenant-admin').post('/me/subscriptions', { regulatorKey: 'ghana' }).expect(201);
+    await as('tenant-admin').post('/me/subscriptions', ghanaSubscription).expect(201);
+    expect(calls.at(-1)).toEqual({
+      fn: 'subscribe',
+      args: [tenantA.id, 'admin@bank-a.test', expect.objectContaining({ regulatorKey: 'ghana', recipients: [expect.objectContaining({ email: 'compliance@bank-a.test', type: 'to' })] })],
+    });
+    // Recipients are required, with at least one TO.
+    await as('tenant-admin').post('/me/subscriptions', { regulatorKey: 'ghana', audience: 'Group Compliance' }).expect(400);
+    await as('tenant-admin')
+      .post('/me/subscriptions', { ...ghanaSubscription, recipients: [{ email: 'cc@bank-a.test', type: 'cc' }] })
+      .expect(400);
+  });
+
+  it('lets viewers read subscriptions and recipients, but only admins change them', async () => {
+    const S = '/me/subscriptions/ghana';
+    const writes = (who: string) => [
+      as(who).patch(S, { active: false }),
+      as(who).post(`${S}/recipients`, { email: 'new@bank-a.test' }),
+      as(who).put(`${S}/recipients`, { recipients: [{ email: 'a@bank-a.test' }] }),
+      as(who).patch(`${S}/recipients/${RCP}`, { type: 'cc' }),
+      as(who).delete(`${S}/recipients/${RCP}`),
+    ];
+    for (const r of writes('tenant-viewer')) await r.expect(403);
+    for (const r of writes('platform')) await r.expect(403);
+    expect(calls).toEqual([]);
+
+    await as('tenant-viewer').get(S).expect(200);
+    await as('tenant-viewer').get(`${S}/recipients`).expect(200);
+    expect(calls.map((c) => c.fn)).toEqual(['getSubscription', 'listRecipients']);
+    expect(calls[1].args).toEqual([tenantA.id, 'ghana']);
+
+    calls.length = 0;
+    await as('tenant-admin').patch(S, { active: false }).expect(200);
+    await as('tenant-admin').post(`${S}/recipients`, { email: 'New@Bank-A.test', type: 'cc' }).expect(201);
+    await as('tenant-admin').put(`${S}/recipients`, { recipients: [{ email: 'a@bank-a.test' }] }).expect(200);
+    await as('tenant-admin').patch(`${S}/recipients/${RCP}`, { type: 'cc' }).expect(200);
+    await as('tenant-admin').delete(`${S}/recipients/${RCP}`).expect(200);
+    expect(calls.map((c) => c.fn)).toEqual(['updateSubscription', 'addRecipient', 'replaceRecipients', 'updateRecipient', 'removeRecipient']);
+    // Tenant and actor always from the session; email lower-cased; ids passed through.
+    for (const c of calls) expect(c.args.slice(0, 3)).toEqual([tenantA.id, 'admin@bank-a.test', 'ghana']);
+    expect(calls[1].args[3]).toEqual({ email: 'new@bank-a.test', type: 'cc' });
+    expect(calls[3].args[3]).toBe(RCP);
+  });
+
+  it('validates subscription and recipient changes', async () => {
+    const S = '/me/subscriptions/ghana';
+    await as('tenant-admin').patch(S, {}).expect(400);
+    await as('tenant-admin').patch(S, { tenantId: tenantA.id }).expect(400);
+    await as('tenant-admin').patch(S, { recipients: [{ email: 'a@bank-a.test' }] }).expect(400);
+    await as('tenant-admin').patch(S, { briefingLanguage: 'english' }).expect(400);
+    await as('tenant-admin').post(`${S}/recipients`, { email: 'not-an-email' }).expect(400);
+    await as('tenant-admin').post(`${S}/recipients`, { email: 'a@bank-a.test', type: 'bcc' }).expect(400);
+    await as('tenant-admin').put(`${S}/recipients`, { recipients: [{ email: 'a@bank-a.test', type: 'cc' }] }).expect(400);
+    await as('tenant-admin')
+      .put(`${S}/recipients`, { recipients: [{ email: 'a@bank-a.test' }, { email: 'A@bank-a.test', type: 'cc' }] })
+      .expect(400);
+    await as('tenant-admin').patch(`${S}/recipients/${RCP}`, { email: 'b@bank-a.test' }).expect(400);
+    await as('tenant-admin').delete(`${S}/recipients/not-a-guid`).expect(400);
+    await as('tenant-admin').get('/me/subscriptions/Not A Key!').expect(400);
+    expect(calls).toEqual([]);
   });
 
   it('keeps platform admins (no tenant) out of tenant-only routes', async () => {
     await as('platform').get('/me/regulator-requests').expect(403);
-    await as('platform').post('/me/subscriptions', { regulatorKey: 'ghana' }).expect(403);
+    await as('platform').post('/me/subscriptions', ghanaSubscription).expect(403);
   });
 
   it('validates search filters', async () => {

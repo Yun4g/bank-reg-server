@@ -5,10 +5,7 @@ import { parseOr400 } from '../common/validation';
 import { TenantProfile, updateTenantProfileSchema } from './dto/update-tenant-profile.dto';
 import { TenantProfileService } from './tenant-profile.service';
 
-/**
- * The signed-in tenant's organisation profile. The tenant is taken from the
- * session; no tenant id is read from the request.
- */
+
 @Controller('tenant/profile')
 export class TenantProfileController {
   constructor(private readonly profiles: TenantProfileService) {}

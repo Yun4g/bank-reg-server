@@ -16,8 +16,7 @@ function prisma(args: string[], url: string): void {
 }
 
 async function tableExists(db: Db, name: string): Promise<boolean> {
-  // Resolved through the connection's search_path (public by default), so an
-  // isolated schema such as a test schema is checked correctly too.
+
   const [row] = await db.$queryRaw<Array<{ exists: boolean }>>`select to_regclass(${name}) is not null as exists`;
   return row.exists;
 }
@@ -33,9 +32,11 @@ export async function migrateToLatest(url: string): Promise<string[]> {
   const db = createDb(url);
   try {
     const before = await appliedMigrations(db);
+ 
     if (!before.length && (await tableExists(db, 'kysely_migration')) && (await tableExists(db, 'tenants'))) {
       prisma(['migrate', 'resolve', '--applied', BASELINE], url);
     }
+
     try {
       prisma(['migrate', 'deploy'], url);
     } catch (e) {

@@ -9,5 +9,7 @@ export type Tx = Prisma.TransactionClient;
 export const DB = Symbol('DB');
 
 export function createDb(connectionString: string): Db {
-  return new PrismaClient({ adapter: new PrismaPg({ connectionString, max: 10 }) });
+  return new PrismaClient({ 
+    adapter: new PrismaPg({ connectionString, max: 10 })
+   });
 }

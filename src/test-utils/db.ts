@@ -2,21 +2,10 @@ import { createDb, Db } from '../db/database';
 import { migrateToLatest } from '../db/migrate-runner';
 import { RunRecord } from '../history/run-record';
 
-/**
- * Integration specs run against a real PostgreSQL database named by
- * TEST_DATABASE_URL. When it is not set they are skipped (not failed).
- * The database is wiped, so never point this at real data.
- */
+
 export const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL ?? '';
 export const describeIfDb = TEST_DATABASE_URL ? describe : describe.skip;
 
-/**
- * The tests truncate tables, so they must never reach the real database.
- * Refuses when TEST_DATABASE_URL names the same server and database as
- * DATABASE_URL, whatever its query parameters: a `schema` or `search_path`
- * option is NOT isolation, because the Prisma driver adapter ignores it and
- * connects to the default schema.
- */
 export function assertSeparateTestDatabase(testUrl: string, appUrl: string | undefined): void {
   if (!appUrl) return;
   const id = (u: string) => {
@@ -42,7 +31,7 @@ export async function wipe(db: Db): Promise<void> {
 }
 
 let counter = 0;
-/** A valid run record; startedAt increases with each call unless given. */
+
 export function makeRun(overrides: Partial<RunRecord> = {}): RunRecord {
   counter++;
   const started = new Date(Date.UTC(2026, 0, 1) + counter * 60_000);

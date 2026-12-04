@@ -1,7 +1,7 @@
-import { Body, Controller, Delete, Get, HttpCode, Inject, NotFoundException, Param, Patch, Post, Query, ServiceUnavailableException } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, NotFoundException, Param, Patch,  Query, ServiceUnavailableException } from '@nestjs/common';
 import { z } from 'zod';
 import { Viewer } from '../../auth/auth.types';
-import { CurrentViewer, RequireSession, tenantIdOf } from '../../auth/session.guard';
+import { CurrentViewer, RequireSession,  } from '../../auth/session.guard';
 import { parseOr400 } from '../../common/validation';
 import { DB, Db } from '../../db/database';
 import { CATEGORIES, MONITORING_STATUSES, searchQuerySchema } from './directory.types';
@@ -31,35 +31,9 @@ export class DirectoryController {
   }
 }
 
-const subscribeSchema = z.strictObject({
-  regulatorKey: keyParam,
-  entityName: z.string().trim().min(2).max(200).optional(),
-  briefingLanguage: z.string().trim().regex(/^[a-z]{2}$/, 'ISO 639-1').optional(),
-});
 
 
-@Controller('me/subscriptions')
-export class MySubscriptionsController {
-  constructor(private readonly directory: DirectoryService) {}
 
-  @Get()
-  @RequireSession('tenant')
-  list(@CurrentViewer() viewer: Viewer) {
-    return this.directory.listSubscriptions(tenantIdOf(viewer));
-  }
-
-  @Post()
-  @RequireSession('tenant-admin')
-  subscribe(@CurrentViewer() viewer: Viewer, @Body() body: unknown) {
-    return this.directory.subscribe(tenantIdOf(viewer), viewer.email, parseOr400(subscribeSchema, body));
-  }
-
-  @Delete(':key')
-  @RequireSession('tenant-admin')
-  unsubscribe(@CurrentViewer() viewer: Viewer, @Param('key') key: string) {
-    return this.directory.unsubscribe(tenantIdOf(viewer), viewer.email, parseOr400(keyParam, key));
-  }
-}
 
 const adminUpdateSchema = z
   .strictObject({
@@ -76,11 +50,7 @@ const adminUpdateSchema = z
   })
   .refine((v) => Object.keys(v).length > 0, 'nothing to update');
 
-/**
- * Platform-admin view and maintenance of the directory, including draft and
- * inactive regulators. Edits record the admin as updatedBy, so later imports
- * never overwrite them.
- */
+
 @Controller('admin/directory')
 @RequireSession('platform-admin')
 export class AdminDirectoryController {

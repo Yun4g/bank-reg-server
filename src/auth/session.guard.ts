@@ -18,13 +18,7 @@ import { readSessionCookie } from './session-cookie';
 export { SESSION_COOKIE } from './session-cookie';
 const ACCESS = 'auth:access';
 
-/**
- * Who may call a route, decided on the server from the session:
- *   signed-in      any valid session (platform admin or tenant user)
- *   tenant         a tenant user; the tenant comes from the session, never the request
- *   tenant-admin   a tenant user with role 'admin'
- *   platform-admin a platform administrator
- */
+
 export type Access = 'signed-in' | 'tenant' | 'tenant-admin' | 'platform-admin';
 
 export interface RequestWithViewer extends Request {
@@ -61,18 +55,18 @@ export class SessionGuard implements CanActivate {
   }
 }
 
-/** Requires a session with the given access level. */
+
 export const RequireSession = (access: Access = 'signed-in') =>
   applyDecorators(SetMetadata(ACCESS, access), UseGuards(SessionGuard));
 
-/** The signed-in person, as resolved by SessionGuard. */
+
 export const CurrentViewer = createParamDecorator((_data: unknown, ctx: ExecutionContext): Viewer => {
   const viewer = ctx.switchToHttp().getRequest<RequestWithViewer>().viewer;
   if (!viewer) throw new UnauthorizedException('Not signed in.');
   return viewer;
 });
 
-/** The tenant id of a tenant viewer (routes guarded with 'tenant' or 'tenant-admin'). */
+
 export function tenantIdOf(viewer: Viewer): string {
   if (!viewer.tenant) throw new ForbiddenException('This action is for tenant users.');
   return viewer.tenant.id;

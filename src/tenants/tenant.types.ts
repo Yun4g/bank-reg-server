@@ -15,9 +15,15 @@ const displayName = z.string().trim().min(1).max(120).optional();
 export { createTenantSchema } from './dto/create-tenant.dto';
 export type { CreateTenantDto as CreateTenantInput } from './dto/create-tenant.dto';
 
+
+
 export const updateTenantSchema = z
   .object({
     name: z.string().trim().min(2).max(120).optional(),
+    legalName: z.string().trim().min(2).max(120).optional(),
+    hqCountryCode: z.string().trim().length(2).optional(),
+    businessContext: z.string().trim().max(120).optional(),
+    defaultAudience: z.string().trim().max(120).optional(),
     status: z.enum(['active', 'suspended']).optional(),
   })
   .refine((v) => v.name !== undefined || v.status !== undefined, 'nothing to update');
@@ -25,8 +31,14 @@ export const updateTenantSchema = z
 export const setRegulatorsSchema = z.object({ regulators: z.array(regulatorKey) });
 export const addUserSchema = z.object({ email, role, displayName });
 export const updateUserSchema = z
-  .object({ role: role.optional(), displayName: z.string().trim().max(120).nullable().optional() })
+  .object({
+     role: role.optional(),
+      displayName: z.string().trim().max(120).nullable().optional() 
+    })
   .refine((v) => v.role !== undefined || v.displayName !== undefined, 'nothing to update');
+
+
+
 export const auditQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
   tenantId: guid.optional(),
@@ -53,7 +65,6 @@ export interface TenantUser {
   email: string;
   role: TenantRole;
   displayName: string | null;
-  /** 'invited' until the person accepts their invitation. */
   status: 'invited' | 'active' | 'disabled';
   activatedAt: string | null;
   createdAt: string;
@@ -61,6 +72,17 @@ export interface TenantUser {
 
 export interface TenantDetail extends TenantSummary {
   users: TenantUser[];
+}
+
+
+export interface TenantBrandingResponse  {
+  tenantId: string;
+  displayName: string | null;
+  primaryColor: string | null;
+  secondaryColor: string | null;
+  footerText: string | null;
+  subjectPrefix: string | null;
+  logoUrl: string | null;
 }
 
 export interface AuditEntry {

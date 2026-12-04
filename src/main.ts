@@ -24,6 +24,7 @@ async function bootstrap() {
     new Logger('Bootstrap').warn('MONITOR_API_TOKEN is shorter than 32 characters; use a longer random value.');
   }
 
+
   const databaseUrl = process.env.DATABASE_URL ?? '';
   if (!databaseUrl.trim()) {
     logger.error(
@@ -32,6 +33,7 @@ async function bootstrap() {
     );
     process.exit(1);
   }
+  
   if ((process.env.MIGRATE_ON_START ?? 'true').toLowerCase() !== 'false') {
     const applied = await migrateToLatest(databaseUrl);
     if (applied.length) new Logger('Bootstrap').log(`Applied migrations: ${applied.join(', ')}`);
