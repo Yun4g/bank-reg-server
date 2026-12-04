@@ -23,7 +23,7 @@ export class TenantsAdminController {
   private actor(raw: string | undefined): string {
     return parseOr400(email, raw ?? '');
   }
-
+  
   @Get('tenants')
   list(): Promise<TenantSummary[]> {
     return this.tenants.list();

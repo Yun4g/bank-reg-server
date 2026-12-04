@@ -12,7 +12,7 @@ import type { Request } from 'express';
 export const API_TOKEN_HEADER = 'x-api-token';
 const IS_PUBLIC = 'monitor:isPublic';
 
-/** Marks a route that does not need the API token (only GET /health). */
+
 export const Public = () => SetMetadata(IS_PUBLIC, true);
 
 
