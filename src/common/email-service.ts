@@ -28,6 +28,40 @@ export class EmailService {
     }
 
 
+    /** Several To/Cc addresses in one message (briefings). The sender name can be the bank's. */
+    async sendMessage(msg: {
+        to: string[];
+        cc?: string[];
+        subject: string;
+        html: string;
+        senderName?: string;
+        tags?: string[];
+    }): Promise<{ messageId?: string }> {
+        const cfg = brevoConfig();
+        if (!cfg.apiKey || !cfg.senderEmail) {
+            throw new Error('Email is not configured: set BREVO_API_KEY and BREVO_SENDER_EMAIL.');
+        }
+        if (!msg.to.length) throw new Error('No recipients');
+        const response = await fetch(BREVO_URL, {
+            method: 'POST',
+            headers: { 'api-key': cfg.apiKey, 'content-type': 'application/json', accept: 'application/json' },
+            body: JSON.stringify({
+                sender: { name: msg.senderName || cfg.senderName, email: cfg.senderEmail },
+                to: msg.to.map((email) => ({ email })),
+                ...(msg.cc?.length ? { cc: msg.cc.map((email) => ({ email })) } : {}),
+                subject: msg.subject,
+                htmlContent: msg.html,
+                ...(msg.tags?.length ? { tags: msg.tags } : {}),
+            }),
+            signal: AbortSignal.timeout(TIMEOUT_MS),
+        });
+        if (!response.ok) {
+            const detail = (await response.text().catch(() => '')).slice(0, 500);
+            throw new Error(`Brevo returned HTTP ${response.status}${detail ? `: ${detail}` : ''}`);
+        }
+        return (await response.json().catch(() => ({}))) as { messageId?: string };
+    }
+
     async sendEmail(recipient: string, subject: string, htmlContent: string,): Promise<{ messageId?: string }> {
         const cfg = brevoConfig();
         if (!cfg.apiKey || !cfg.senderEmail) {

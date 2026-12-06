@@ -8,6 +8,8 @@ import { MonitorItem } from './item.types';
 import { MailerService } from './mailer.service';
 import { MonitorService } from './monitor.service';
 import { StateService } from './state.service';
+import { FileRegulatorConfigSource } from '../monitoring/regulator-config.source';
+import { REGULATORS } from '../config/regulators.config';
 
 /** Only the history recording around the pipeline is tested here. */
 function build(opts: { items?: MonitorItem[]; fetchError?: Error; history?: Partial<RunHistoryStore> }) {
@@ -39,6 +41,7 @@ function build(opts: { items?: MonitorItem[]; fetchError?: Error; history?: Part
     {} as AiService,
     {} as MailerService,
     history,
+    new FileRegulatorConfigSource(),
   );
   return { service, appended, release };
 }
@@ -105,5 +108,93 @@ describe('MonitorService run history', () => {
     release();
     await first;
     expect(service.isRunning('ghana')).toBe(false);
+  });
+});
+
+describe('MonitorService dry run', () => {
+  const day = 24 * 3600 * 1000;
+  const item = (id: string, title: string, ageDays: number | null = 1): MonitorItem => ({
+    id,
+    title,
+    link: `https://reg.example/${id}`,
+    date: ageDays === null ? null : new Date(Date.now() - ageDays * day),
+    dateStr: ageDays === null ? '' : '2026-12-01',
+    categories: [],
+  });
+  const reg = {
+    ...REGULATORS.ghana,
+    stateFile: 'seen_test.json',
+    yearLookback: 1,
+    instrumentKeywords: ['directive'],
+    noiseKeywords: ['exchange rate'],
+    hardExcludeKeywords: ['tender'],
+  };
+
+  function build(items: MonitorItem[], seen: string[] = ['old']) {
+    const save = jest.fn();
+    const send = jest.fn();
+    const append = jest.fn();
+    const isRelevant = jest.fn(async () => true);
+    const service = new MonitorService(
+      { load: () => new Set(seen), save } as unknown as StateService,
+      { fetchItems: async () => items } as unknown as ItemFetcherService,
+      new ClassifierService({ isRelevant } as unknown as AiService),
+      {} as ContentService,
+      { isRelevant } as unknown as AiService,
+      { send } as unknown as MailerService,
+      { kind: 'file', append, list: async () => [], get: async () => null },
+      new FileRegulatorConfigSource(),
+    );
+    return { service, save, send, append, isRelevant };
+  }
+
+  const items = [
+    item('old', 'Directive seen before'),
+    item('aged', 'Directive from long ago', 400),
+    item('year', 'Circular No. 3 of 2019', null),
+    item('dir', 'Directive on capital buffers'),
+    item('fx', 'Daily exchange rate'),
+    item('tender', 'Tender for office directive printing'),
+    item('vague', 'Statement on market conduct'),
+  ];
+
+  it('classifies like a live run but sends, saves and records nothing', async () => {
+    const { service, save, send, append, isRelevant } = build(items);
+    const r = await service.dryRun('ghana', reg, { useAi: false, aiLimit: 10 });
+
+    expect(r).toMatchObject({ ok: true, retrieved: 7, firstRun: false, wouldGoToReview: false });
+    expect(r.items.map((i) => [i.title.split(' ')[0], i.decision, i.stage])).toEqual([
+      ['Directive', 'skip', 'already_seen'],
+      ['Directive', 'skip', 'aged_out'],
+      ['Circular', 'skip', 'year_filtered'],
+      ['Directive', 'send', 'instrument'],
+      ['Daily', 'skip', 'noise'],
+      ['Tender', 'skip', 'hard_exclude'],
+      ['Statement', 'undecided', 'ai_not_run'],
+    ]);
+    expect(r.counts).toMatchObject({ alreadySeen: 1, agedOut: 1, yearFiltered: 1, send: 1, skip: 5, undecided: 1, aiCalls: 0 });
+    expect(save).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(append).not.toHaveBeenCalled();
+    expect(isRelevant).not.toHaveBeenCalled();
+  });
+
+  it('asks the AI only when told to, up to the limit', async () => {
+    const vague = [item('a', 'Statement one'), item('b', 'Statement two'), item('c', 'Statement three')];
+    const { service, isRelevant } = build(vague);
+    const r = await service.dryRun('ghana', reg, { useAi: true, aiLimit: 2 });
+    expect(isRelevant).toHaveBeenCalledTimes(2);
+    expect(r.counts).toMatchObject({ aiCalls: 2, send: 2, undecided: 1 });
+  });
+
+  it('reports a configuration that finds nothing, and a silent first run', async () => {
+    expect(await build([]).service.dryRun('ghana', reg, { useAi: false, aiLimit: 1 })).toMatchObject({ ok: false, retrieved: 0 });
+    const first = await build(items, []).service.dryRun('ghana', { ...reg, silentFirstRun: true }, { useAi: false, aiLimit: 1 });
+    expect(first).toMatchObject({ firstRun: true, silentFirstRun: true });
+  });
+
+  it('flags a batch that would go to review', async () => {
+    const many = Array.from({ length: 7 }, (_, n) => item(`d${n}`, `Directive ${n}`));
+    expect((await build(many).service.dryRun('ghana', reg, { useAi: false, aiLimit: 1 })).wouldGoToReview).toBe(true);
   });
 });

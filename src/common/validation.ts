@@ -1,6 +1,5 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException } from '@nestjs/common';
 import { z } from 'zod';
-import { REGULATORS } from '../config/regulators.config';
 
 /** Parse with zod; any failure becomes a 400 listing the problems. */
 export function parseOr400<T extends z.ZodType>(schema: T, value: unknown): z.infer<T> {
@@ -13,16 +12,6 @@ export function parseOr400<T extends z.ZodType>(schema: T, value: unknown): z.in
   return r.data;
 }
 
-/** Lower-cases a regulator key and 404s if it is not configured. */
-export function regulatorOr404(raw: string): string {
-  const key = String(raw ?? '').trim().toLowerCase();
-  if (!Object.prototype.hasOwnProperty.call(REGULATORS, key)) {
-    throw new NotFoundException(
-      `Unknown regulator '${key}'. Available: ${Object.keys(REGULATORS).sort().join(', ')}`,
-    );
-  }
-  return key;
-}
 
 /** A GUID in any version (tenant, user and run IDs). */
 export const guid = z

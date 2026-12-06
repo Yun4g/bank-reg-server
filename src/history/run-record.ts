@@ -29,6 +29,14 @@ export const runRecordSchema = z.object({
   testMode: z.boolean(),
   triggeredBy: z.string(),
   error: z.string().nullable(),
+  /** Database pipeline: number of deliveries (emails) the run produced. */
+  deliveriesCount: z.number().int().optional(),
+  /** How the run started: the in-app scheduler, a person ("Run now"), or the CLI. */
+  trigger: z.enum(['schedule', 'manual', 'cli']).optional(),
+  /** The bank whose admin pressed "Run now". */
+  triggeredByTenantId: z.string().uuid().nullable().optional(),
+  /** Which pipeline ran it. */
+  pipeline: z.enum(['legacy', 'shadow', 'database']).optional(),
 });
 
 export type RunRecord = z.infer<typeof runRecordSchema>;

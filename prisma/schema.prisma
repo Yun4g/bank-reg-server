@@ -130,6 +130,19 @@ enum KeywordMatch {
 enum RecipientType {
   to
   cc
+  /// Receives bulk (review-mode) batches instead of the to/cc list (Phase 5, decision D4).
+  review
+}
+
+/// Which pipeline runs a regulator (Phase 5 cut-over, one regulator at a time).
+enum PipelineMode {
+  /// Old single-bank path: seen_<key>.json, env-var recipients. Run by GitHub Actions.
+  legacy
+  /// Legacy path sends; the database path runs alongside, records publications and
+  /// writes a comparison report, but sends nothing.
+  shadow
+  /// Database path only: publications, per-subscription decisions and deliveries.
+  database
 }
 
 enum RunTrigger {
@@ -325,6 +338,8 @@ model RegulatorMonitor {
   flagColors        String[] @map("flag_colors")
   footerNote        String?  @map("footer_note")
   legacyStateFile   String?  @map("legacy_state_file")
+  /// Which pipeline runs this regulator. Only 'database' regulators are run by the in-app scheduler.
+  pipelineMode      PipelineMode @default(legacy) @map("pipeline_mode")
   updatedBy         String   @default("import") @map("updated_by")
   createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -432,6 +447,7 @@ model Tenant {
   manualRuns        Run[]
   auditLog          AuditLog[]
   regulatorRequests RegulatorRequest[]
+  aiUsage           AiUsage[]
 
   @@map("tenants")
 }
@@ -529,6 +545,10 @@ model SubscriptionRecipient {
   type           RecipientType @default(to)
   /// Optional label: 'Compliance', 'Internal Audit'.
   label          String?
+  /// Set when the email service reports a hard bounce, block or spam complaint.
+  /// Invalid recipients are skipped at send time until an admin clears the flag.
+  invalidAt      DateTime?     @map("invalid_at") @db.Timestamptz(6)
+  invalidReason  String?       @map("invalid_reason")
   createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
 
   subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
@@ -701,4 +721,38 @@ model ConsumedToken {
 
   @@index([expiresAt], map: "consumed_tokens_expires")
   @@map("consumed_tokens")
+}
+
+/// One AI call: who it was for and how many tokens it used (Phase 6 cost tracking).
+/// tenantId is null for shared work (relevance, the shared analysis) done once
+/// per publication for every subscriber.
+model AiUsage {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId      String?  @map("tenant_id") @db.Uuid
+  regulatorKey  String?  @map("regulator_key")
+  publicationId String?  @map("publication_id") @db.Uuid
+  /// 'relevance' | 'analysis' | 'tailoring'
+  purpose       String
+  model         String
+  inputTokens   Int      @map("input_tokens")
+  outputTokens  Int      @map("output_tokens")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, createdAt(sort: Desc)], map: "ai_usage_tenant_created")
+  @@index([createdAt(sort: Desc)], map: "ai_usage_created")
+  @@map("ai_usage")
+}
+
+/// A lease that stops two processes (scheduler, API, CLI, several instances)
+/// running the same regulator at once (Phase 9). A lease, not an advisory
+/// lock, so it also works through a transaction-mode connection pooler.
+model RunLock {
+  regulatorKey String   @id @map("regulator_key")
+  holder       String
+  lockedUntil  DateTime @map("locked_until") @db.Timestamptz(6)
+  acquiredAt   DateTime @default(now()) @map("acquired_at") @db.Timestamptz(6)
+
+  @@map("run_locks")
 }

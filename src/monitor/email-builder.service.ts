@@ -14,8 +14,7 @@ import { MonitorItem } from './item.types';
 @Injectable()
 export class EmailBuilderService {
   /** One card per item. */
-  buildBlock(item: MonitorItem, reg: RegulatorConfig): string {
-    const primary = appConfig().primaryColor;
+  buildBlock(item: MonitorItem, reg: RegulatorConfig, primary = appConfig().primaryColor): string {
     const ai = item.ai ?? { summary: '', learning_points: [], call_to_action: [] };
 
     // Unread items are labelled explicitly and shown in neutral grey, so a

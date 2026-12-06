@@ -33,6 +33,23 @@ export const SUBSIDIARY_MAILBOXES: Record<string, string> = {
   uk: '',
 };
 
+/**
+ * LEGACY (single-bank path only; delete with SUBSIDIARY_MAILBOXES at cut-over step M5).
+ * The wording the original monitor used, now supplied as data instead of being
+ * written into the prompts. The database pipeline uses sharedBriefingContext().
+ */
+export function legacyBriefingContext(reg: { subsidiary: string }): {
+  analyst: string;
+  audience: string;
+  entity: string;
+} {
+  return {
+    analyst: process.env.LEGACY_AI_ANALYST || 'a banking compliance analyst at the group office of a Nigerian bank with subsidiaries across Africa',
+    audience: process.env.LEGACY_AI_AUDIENCE || 'the Group Internal Audit team',
+    entity: reg.subsidiary || 'the subsidiary',
+  };
+}
+
 export interface AppConfig {
   anthropicApiKey: string;
   powerAutomateUrl: string;

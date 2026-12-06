@@ -7,8 +7,12 @@ import * as fs from 'fs';
  * "%(asctime)s [%(levelname)s] %(message)s" format in the file.
  */
 export class FileLogger extends ConsoleLogger {
-  constructor(private readonly file: string) {
-    super();
+  /**
+   * LOG_FORMAT=json (Phase 12) prints one JSON object per line to stdout, for log
+   * collectors; the file keeps the original text format.
+   */
+  constructor(private readonly file: string, json = process.env.LOG_FORMAT === 'json') {
+    super({ json, colors: !json });
   }
 
   log(message: unknown, context?: string) {

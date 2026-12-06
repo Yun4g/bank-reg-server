@@ -1,13 +1,13 @@
 import { z } from 'zod';
-import { REGULATORS } from '../config/regulators.config';
 import { email, guid } from '../common/validation';
 import type { TenantRole, TenantStatus } from '../db/schema';
 
+/** Format only; TenantsService.setRegulators checks the keys exist in the directory. */
 const regulatorKey = z
   .string()
   .trim()
   .toLowerCase()
-  .refine((k) => Object.prototype.hasOwnProperty.call(REGULATORS, k), 'unknown regulator');
+  .regex(/^[a-z0-9][a-z0-9-]{1,39}$/, 'not a regulator key');
 
 const role = z.enum(['admin', 'viewer']);
 const displayName = z.string().trim().min(1).max(120).optional();
@@ -74,16 +74,6 @@ export interface TenantDetail extends TenantSummary {
   users: TenantUser[];
 }
 
-
-export interface TenantBrandingResponse  {
-  tenantId: string;
-  displayName: string | null;
-  primaryColor: string | null;
-  secondaryColor: string | null;
-  footerText: string | null;
-  subjectPrefix: string | null;
-  logoUrl: string | null;
-}
 
 export interface AuditEntry {
   id: string;

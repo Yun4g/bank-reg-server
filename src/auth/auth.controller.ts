@@ -1,11 +1,13 @@
 import { Body, Controller, Get, HttpCode, Post, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { parseOr400 } from '../common/validation';
+import { AuthRateLimit } from '../security/rate-limit';
 import { AuthService } from './auth.service';
 import { requestLinkSchema, SessionResult, VerifyResult, verifySchema } from './auth.types';
 import { clearSessionCookie, readSessionCookie, setSessionCookie } from './session-cookie';
 
 @Controller('auth')
+@AuthRateLimit()
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
 

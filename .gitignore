@@ -18,3 +18,5 @@ Thumbs.db
 
 # Generated Prisma client (npm install / npm run build regenerate it)
 src/generated/
+model-comparison/
+shadow-reports/

@@ -1,7 +1,5 @@
-/**
- * Shape of one regulator entry. Every field maps one-to-one onto a key in the
- * REGULATORS dict of the original group_monitor.py (snake_case -> camelCase).
- */
+
+export type Keyword = string | { keyword: string; match: 'contains' | 'word' };
 
 /** Settings that a single listing page may override (see `listingPages`). */
 export interface ListingSettings {
@@ -43,6 +41,8 @@ export interface JsonSource {
   /** Drupal JSON:API response (records in data[].attributes, files in included[]). */
   jsonapi?: boolean;
   fileRelationship?: string;
+  /** Slash dates such as "02/12/2026": 'dmy' (CBN) or 'mdy'. Without it they are not parsed. */
+  dateFormat?: 'dmy' | 'mdy';
 }
 
 export interface RegulatorConfig extends ListingSettings {
@@ -73,10 +73,15 @@ export interface RegulatorConfig extends ListingSettings {
   maxPdfChars?: number;
   scannedMaxPages?: number;
 
-  requireKeywords?: string[];
-  hardExcludeKeywords?: string[];
-  noiseKeywords?: string[];
-  instrumentKeywords?: string[];
+  /** Days back an item may be dated and still be sent (default: appConfig().daysLookback). */
+  daysLookback?: number;
+  /** More relevant items than this in one run go to review (default: appConfig().bulkThreshold). */
+  bulkThreshold?: number;
+
+  requireKeywords?: Keyword[];
+  hardExcludeKeywords?: Keyword[];
+  noiseKeywords?: Keyword[];
+  instrumentKeywords?: Keyword[];
 
   regulatorRole?: string;
   footerNote?: string;

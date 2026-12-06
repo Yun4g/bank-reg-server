@@ -1,6 +1,5 @@
 import { SUBSIDIARY_MAILBOXES } from '../config/app.config';
 import { RegulatorConfig } from '../config/regulator.types';
-import { REGULATORS } from '../config/regulators.config';
 import { maskRecipients } from '../common/mask';
 
 export interface RegulatorSummary {
@@ -33,8 +32,7 @@ function listingPages(reg: RegulatorConfig): string[] {
   return reg.listingPage ? [reg.listingPage] : [];
 }
 
-export function summarize(key: string): RegulatorSummary {
-  const reg = REGULATORS[key];
+export function summarize(key: string, reg: RegulatorConfig): RegulatorSummary {
   let sourceType: RegulatorSummary['sourceType'];
   let sources: string[];
   let fallbackSources: string[] = [];

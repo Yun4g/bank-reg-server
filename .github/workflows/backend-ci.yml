@@ -1,0 +1,49 @@
+# Phase 12: checks every push and pull request. Sends no email, touches no
+# production data: the database tests run against a throwaway Postgres service
+# container that exists only for this job.
+name: Backend CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: monitor_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U ci -d monitor_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # Disposable database for the *.db.spec.ts suites (they wipe tables).
+      TEST_DATABASE_URL: postgresql://ci:ci@localhost:5432/monitor_test
+      TEST_MODE: 'true'
+      TEST_RECIPIENT: ci@example.invalid
+      BRIEFING_CHANNEL: brevo
+      SCHEDULER_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npx jest --ci

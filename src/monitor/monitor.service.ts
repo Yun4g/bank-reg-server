@@ -1,7 +1,6 @@
 import { ConflictException, Inject, Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import { appConfig } from '../config/app.config';
-import { REGULATORS } from '../config/regulators.config';
+import { appConfig, legacyBriefingContext } from '../config/app.config';
 import { ageInDays, yearFromTitle } from '../common/text.utils';
 import { ClassifierService } from './classifier.service';
 import { ContentService } from './content.service';
@@ -11,7 +10,18 @@ import { MonitorItem, RunResult } from './item.types';
 import { MailerService } from './mailer.service';
 import { StateService } from './state.service';
 import { countsFrom, RUN_HISTORY, RunHistoryStore, statusFor } from '../history/run-record';
+import { RegulatorConfig } from '../config/regulator.types';
+import { REGULATOR_CONFIG, RegulatorConfigSource } from '../monitoring/regulator-config.source';
+import { DryRunItem, DryRunReport } from './dry-run.types';
 
+
+export interface LegacyRunOptions {
+  triggeredBy?: string;
+  runId?: string;
+  trigger?: 'schedule' | 'manual' | 'cli';
+  triggeredByTenantId?: string | null;
+  pipeline?: 'legacy' | 'shadow';
+}
 
 @Injectable()
 export class MonitorService {
@@ -27,6 +37,7 @@ export class MonitorService {
     private readonly ai: AiService,
     private readonly mailer: MailerService,
     @Inject(RUN_HISTORY) private readonly history: RunHistoryStore,
+    @Inject(REGULATOR_CONFIG) private readonly configs: RegulatorConfigSource,
   ) {}
 
   isRunning(key: string): boolean {
@@ -34,7 +45,7 @@ export class MonitorService {
   }
 
 
-  async run(rawKey: string, opts: { triggeredBy?: string; runId?: string } = {}): Promise<RunResult> {
+  async run(rawKey: string, opts: LegacyRunOptions = {}): Promise<RunResult> {
     const key = (rawKey ?? '').trim().toLowerCase();
     if (this.running.has(key)) {
       throw new ConflictException(`A run for '${key}' is already in progress`);
@@ -61,11 +72,11 @@ export class MonitorService {
     try {
       const final = await this.runOnce(key, result);
       if (final.status !== 'unknown-regulator') {
-        await this.record(final, startedAt, opts.triggeredBy, null);
+        await this.record(final, startedAt, opts, null);
       }
       return final;
     } catch (e) {
-      await this.record(result, startedAt, opts.triggeredBy, e);
+      await this.record(result, startedAt, opts, e);
       throw e;
     } finally {
       this.running.delete(key);
@@ -73,7 +84,7 @@ export class MonitorService {
   }
 
   /** Append to the run history. A failure here is logged, never thrown. */
-  private async record(result: RunResult, startedAt: Date, triggeredBy: string | undefined, error: unknown) {
+  private async record(result: RunResult, startedAt: Date, opts: LegacyRunOptions, error: unknown) {
     const outcome = error ? 'error' : result.status;
     try {
       await this.history.append({
@@ -87,8 +98,11 @@ export class MonitorService {
         titlesSent: result.sentTitles,
         routing: result.routing,
         testMode: result.testMode,
-        triggeredBy: triggeredBy || 'api',
+        triggeredBy: opts.triggeredBy || 'api',
         error: error ? String((error as Error)?.message ?? error).slice(0, 1000) : null,
+        ...(opts.trigger ? { trigger: opts.trigger } : {}),
+        triggeredByTenantId: opts.triggeredByTenantId ?? null,
+        pipeline: opts.pipeline ?? 'legacy',
       });
     } catch (e) {
       this.log.error(`Could not write run history (${this.history.kind}): ${(e as Error)?.message ?? String(e)}`);
@@ -97,9 +111,9 @@ export class MonitorService {
 
   private async runOnce(key: string, result: RunResult): Promise<RunResult> {
     const cfg = appConfig();
-    const reg = REGULATORS[key];
+    const reg = await this.configs.get(key);
     if (!reg) {
-      this.log.error(`Unknown REGULATOR '${key}'. Available: ${Object.keys(REGULATORS).sort().join(', ')}`);
+      this.log.error(`Unknown REGULATOR '${key}'. Available: ${(await this.configs.keys()).join(', ')}`);
       return { ...result, status: 'unknown-regulator' };
     }
 
@@ -136,7 +150,7 @@ export class MonitorService {
 
     // Age filter on EVERY run (the NAICOM lesson: a source can present old
     // material as new, and a first-run-only filter gives no ongoing cover).
-    const cutoff = cfg.daysLookback;
+    const cutoff = reg.daysLookback ?? cfg.daysLookback;
     let recent: MonitorItem[] = [];
     const agedOut: MonitorItem[] = [];
     for (const i of newItems) {
@@ -190,7 +204,7 @@ export class MonitorService {
     const relevant: MonitorItem[] = [];
     for (const [n, i] of recent.entries()) {
       this.log.log(`[${n + 1}/${recent.length}] ${i.title.slice(0, 70)}`);
-      if (await this.classifier.classify(i, reg)) relevant.push(i);
+      if (await this.classifier.classify(i, reg, legacyBriefingContext(reg))) relevant.push(i);
       else seen.add(i.id);
     }
     result.classified = recent.length;
@@ -206,11 +220,12 @@ export class MonitorService {
 
     // Bulk safeguard: an unusually large batch is treated as a re-listing
     // event and routed to a reviewer rather than to the group.
-    const reviewMode = relevant.length > cfg.bulkThreshold;
+    const bulkThreshold = reg.bulkThreshold ?? cfg.bulkThreshold;
+    const reviewMode = relevant.length > bulkThreshold;
     if (reviewMode) {
       this.log.log(
         `BULK BATCH DETECTED: ${relevant.length} relevant items in one run ` +
-          `(threshold ${cfg.bulkThreshold}). Routing to review.`,
+          `(threshold ${bulkThreshold}). Routing to review.`,
       );
     }
 
@@ -218,7 +233,7 @@ export class MonitorService {
     this.log.log(`Processing ${relevant.length} item(s)...`);
     for (const [n, i] of relevant.entries()) {
       this.log.log(`[${n + 1}/${relevant.length}] ${i.title.slice(0, 70)}`);
-      i.ai = await this.ai.analyse(i, await this.content.getContent(i, reg), reg);
+      i.ai = await this.ai.analyse(i, await this.content.getContent(i, reg), reg, legacyBriefingContext(reg));
     }
 
     try {
@@ -236,6 +251,92 @@ export class MonitorService {
       status: reviewMode ? 'review-sent' : 'sent',
       sentTitles: relevant.map((i) => i.title),
     };
+  }
+
+  /**
+   * Fetches and classifies like a live run, without sending, saving state or
+   * recording a run. For admins testing a configuration before it goes live.
+   * The AI is asked only when opts.useAi, at most opts.aiLimit times.
+   */
+  async dryRun(key: string, reg: RegulatorConfig, opts: { useAi: boolean; aiLimit: number }): Promise<DryRunReport> {
+    const cfg = appConfig();
+    const started = Date.now();
+    const report: DryRunReport = {
+      regulator: key,
+      checkedAt: new Date(started).toISOString(),
+      durationMs: 0,
+      ok: true,
+      error: null,
+      retrieved: 0,
+      firstRun: false,
+      silentFirstRun: false,
+      counts: { alreadySeen: 0, agedOut: 0, yearFiltered: 0, send: 0, skip: 0, undecided: 0, aiCalls: 0 },
+      wouldGoToReview: false,
+      items: [],
+    };
+    const done = () => ({ ...report, durationMs: Date.now() - started });
+
+    let items: MonitorItem[];
+    try {
+      items = await this.fetcher.fetchItems(reg);
+    } catch (e) {
+      report.ok = false;
+      report.error = `Fetch failed: ${(e as Error)?.message ?? String(e)}`;
+      return done();
+    }
+    report.retrieved = items.length;
+    if (!items.length) {
+      report.ok = false;
+      report.error = 'No items retrieved from any source. Check the feeds, listing pages and patterns.';
+      return done();
+    }
+
+    const seen = this.state.load(reg.stateFile);
+    report.firstRun = seen.size === 0;
+    report.silentFirstRun = report.firstRun && !!reg.silentFirstRun;
+
+    const cutoff = reg.daysLookback ?? cfg.daysLookback;
+    const minYear = reg.yearLookback !== undefined && reg.yearLookback !== null ? new Date().getFullYear() - reg.yearLookback : null;
+    const out: DryRunItem[] = [];
+    const add = (i: MonitorItem, decision: DryRunItem['decision'], stage: DryRunItem['stage'], detail = '') => {
+      out.push({ title: i.title, link: i.link, date: i.date ? i.dateStr : null, decision, stage, detail });
+      report.counts[decision === 'send' ? 'send' : decision === 'skip' ? 'skip' : 'undecided']++;
+    };
+
+    for (const i of items) {
+      if (seen.has(i.id)) {
+        report.counts.alreadySeen++;
+        add(i, 'skip', 'already_seen');
+        continue;
+      }
+      if (i.date && ageInDays(i.date) > cutoff) {
+        report.counts.agedOut++;
+        add(i, 'skip', 'aged_out', `older than ${cutoff} days`);
+        continue;
+      }
+      const y = minYear === null ? null : yearFromTitle(i.title);
+      if (y !== null && minYear !== null && y < minYear) {
+        report.counts.yearFiltered++;
+        add(i, 'skip', 'year_filtered', `title year ${y} < ${minYear}`);
+        continue;
+      }
+      const v = this.classifier.explain(i.title, reg);
+      if (v.decision !== 'ambiguous') {
+        add(i, v.decision === 'keep' ? 'send' : 'skip', v.rule as DryRunItem['stage']);
+        continue;
+      }
+      if (opts.useAi && report.counts.aiCalls < opts.aiLimit) {
+        report.counts.aiCalls++;
+        const relevant = await this.ai.isRelevant(i, reg);
+        add(i, relevant ? 'send' : 'skip', 'ai', relevant ? 'relevant' : 'not relevant');
+      } else {
+        add(i, 'undecided', 'ai_not_run');
+      }
+    }
+
+    report.wouldGoToReview = report.counts.send > (reg.bulkThreshold ?? cfg.bulkThreshold);
+    report.items = out.slice(0, 200);
+    return done();
   }
 
   private finish(regulator: string) {

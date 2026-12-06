@@ -28,7 +28,33 @@ async function appliedMigrations(db: Db): Promise<string[]> {
   return rows.map((r) => r.migration_name);
 }
 
+const RETRY_DELAYS_MS = [2_000, 5_000, 10_000];
+
+
+function isUnreachable(e: unknown): boolean {
+  const text = `${(e as Error)?.message ?? ''} ${JSON.stringify((e as { meta?: unknown })?.meta ?? '')}`;
+  return /P1001|Can't reach database server|DatabaseNotReachable/.test(text);
+}
+
+/**
+ * Applies pending migrations, retrying when the database cannot be reached.
+ * Hosted Postgres (Supabase pooler) occasionally drops a connection attempt;
+ * without this, one blip crashes startup. Migrations are idempotent, so retrying is safe.
+ */
 export async function migrateToLatest(url: string): Promise<string[]> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await migrateOnce(url);
+    } catch (e) {
+      const delay = RETRY_DELAYS_MS[attempt];
+      if (delay === undefined || !isUnreachable(e)) throw e;
+      console.warn(`[migrate] database unreachable (attempt ${attempt + 1}), retrying in ${delay / 1000}s...`);
+      await new Promise((r) => setTimeout(r, delay));
+    }
+  }
+}
+
+async function migrateOnce(url: string): Promise<string[]> {
   const db = createDb(url);
   try {
     const before = await appliedMigrations(db);

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Inject, NotFoundException, Param, Patch,  Query, ServiceUnavailableException } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, NotFoundException, Param, Patch,  Query, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common';
 import { z } from 'zod';
 import { Viewer } from '../../auth/auth.types';
 import { CurrentViewer, RequireSession,  } from '../../auth/session.guard';
@@ -86,6 +86,24 @@ export class AdminDirectoryController {
     await this.db.$transaction(async (tx) => {
       const r = await tx.regulator.findUnique({ where: { key: k } });
       if (!r) throw new NotFoundException(`No regulator '${k}'.`);
+      // Monitoring status lifecycle: not_configured -> configured -> testing -> ready
+      // (or failed). Anything past not_configured needs a monitoring configuration,
+      // and only an active regulator can be ready (that is what makes it subscribable).
+      if (input.monitoringStatus && input.monitoringStatus !== 'not_configured') {
+        const monitor = await tx.regulatorMonitor.findUnique({ where: { regulatorKey: k }, select: { regulatorKey: true } });
+        if (!monitor) {
+          throw new UnprocessableEntityException(
+            `'${k}' has no monitoring configuration. Create one with PUT /admin/monitors/${k} first.`,
+          );
+        }
+      }
+      if (input.monitoringStatus === 'not_configured' && r.monitoringStatus !== 'not_configured') {
+        const monitor = await tx.regulatorMonitor.findUnique({ where: { regulatorKey: k }, select: { regulatorKey: true } });
+        if (monitor) throw new UnprocessableEntityException(`Remove the configuration with DELETE /admin/monitors/${k} instead.`);
+      }
+      if (input.monitoringStatus === 'ready' && (input.status ?? r.status) !== 'active') {
+        throw new UnprocessableEntityException(`Only an active regulator can be monitoring-ready.`);
+      }
       const functions = input.category && !r.functions.includes(input.category) ? [input.category, ...r.functions] : undefined;
       await tx.regulator.update({
         where: { key: k },

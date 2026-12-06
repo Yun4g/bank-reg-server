@@ -16,7 +16,15 @@ import {
 } from './dto/subscription.dto';
 
 type Tx = Prisma.TransactionClient;
-type RecipientRow = { id: string; email: string; type: 'to' | 'cc'; label: string | null; createdAt: Date };
+type RecipientRow = {
+  id: string;
+  email: string;
+  type: 'to' | 'cc' | 'review';
+  label: string | null;
+  invalidAt: Date | null;
+  invalidReason: string | null;
+  createdAt: Date;
+};
 
 const recipientOrder = [{ type: 'asc' }, { email: 'asc' }] satisfies Prisma.SubscriptionRecipientOrderByWithRelationInput[];
 
@@ -280,7 +288,15 @@ async function recipientsOf(db: Db, subscriptionId: string): Promise<Subscriptio
 }
 
 function toRecipientView(rc: RecipientRow): SubscriptionRecipientView {
-  return { id: rc.id, email: rc.email, type: rc.type, label: rc.label, createdAt: rc.createdAt.toISOString() };
+  return {
+    id: rc.id,
+    email: rc.email,
+    type: rc.type,
+    label: rc.label,
+    invalidAt: rc.invalidAt?.toISOString() ?? null,
+    invalidReason: rc.invalidReason,
+    createdAt: rc.createdAt.toISOString(),
+  };
 }
 
 function toView(s: SubscriptionRow): SubscriptionView {

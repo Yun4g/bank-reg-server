@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { HEADERS } from '../../config/app.config';
 import { JsonSource, RegulatorConfig } from '../../config/regulator.types';
 import { HttpClientService } from '../../common/http-client.service';
-import { cleanHtml, errMsg, parseAnyDate, pyQuote, stripChars, urljoin } from '../../common/text.utils';
+import { cleanHtml, errMsg, naiveDate, parseAnyDate, pyQuote, stripChars, urljoin } from '../../common/text.utils';
 import { MonitorItem } from '../item.types';
 import { makeItem } from './make-item';
 
@@ -13,6 +13,14 @@ const str = (v: unknown): string => {
   if (!v) return '';
   if (Array.isArray(v)) return v.map(String).join('|');
   return String(v);
+};
+
+/** "02/12/2026" read as day/month/year or month/day/year; null when it is not a valid date. */
+export const slashDate = (v: unknown, fmt?: 'dmy' | 'mdy'): Date | null => {
+  const m = fmt ? /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(v ?? '').trim()) : null;
+  if (!m) return null;
+  const [day, month] = fmt === 'dmy' ? [Number(m[1]), Number(m[2])] : [Number(m[2]), Number(m[1])];
+  return naiveDate(Number(m[3]), month, day);
 };
 
 /** str.format_map with missing fields filled by "" (the _Blank class). */
@@ -116,7 +124,7 @@ export class JsonFetcher {
       const catsRaw = str(rec[src.categories ?? '']);
       if (excl.length && excl.some((x) => catsRaw.toLowerCase().includes(x))) continue;
 
-      const date = parseAnyDate(rec[src.date ?? '']);
+      const date = parseAnyDate(rec[src.date ?? '']) ?? slashDate(rec[src.date ?? ''], src.dateFormat);
       const cats = catsRaw
         .split(/[|>]/)
         .map((c) => c.trim())

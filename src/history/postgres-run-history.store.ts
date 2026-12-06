@@ -25,6 +25,9 @@ function toRecord(row: Run): RunRecord {
     testMode: row.testMode,
     triggeredBy: row.triggeredBy,
     error: row.error,
+    deliveriesCount: row.deliveriesCount,
+    trigger: row.trigger,
+    triggeredByTenantId: row.triggeredByTenantId,
   };
 }
 
@@ -57,6 +60,9 @@ export class PostgresRunHistoryStore implements RunHistoryStore {
           testMode: r.testMode,
           triggeredBy: r.triggeredBy,
           error: r.error,
+          deliveriesCount: r.deliveriesCount ?? 0,
+          ...(r.trigger ? { trigger: r.trigger } : {}),
+          triggeredByTenantId: r.triggeredByTenantId ?? null,
         },
       });
       const stale = await tx.run.findMany({

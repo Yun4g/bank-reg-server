@@ -25,7 +25,8 @@ const briefingLanguage = z
 
 const audience = z.string().trim().min(1).max(120);
 
-export const RECIPIENT_TYPES = ['to', 'cc'] as const;
+/** 'review' receives bulk (review-mode) batches instead of the to/cc list (Phase 5, D4). */
+export const RECIPIENT_TYPES = ['to', 'cc', 'review'] as const;
 export type RecipientTypeDto = (typeof RECIPIENT_TYPES)[number];
 
 const recipientLabel = z.string().trim().min(1).max(60);
@@ -110,6 +111,9 @@ export interface SubscriptionRecipientView {
   email: string;
   type: RecipientTypeDto;
   label: string | null;
+  /** Set when the email service reported a bounce or complaint; skipped at send time. */
+  invalidAt: string | null;
+  invalidReason: string | null;
   createdAt: string;
 }
 

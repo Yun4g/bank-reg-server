@@ -6,6 +6,11 @@ import { AuthService } from '../auth/auth.service';
 import { SessionResult, Viewer } from '../auth/auth.types';
 import { resetAppConfig } from '../config/app.config';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service';
+import { MonitorsAdminService } from '../monitoring/monitors-admin.service';
+import { KeywordRulesService } from '../monitoring/keyword-rules.service';
+import { configToMonitor } from '../monitoring/monitor-mapping';
+import { REGULATORS } from '../config/regulators.config';
+import { TenantBrandingService } from '../tenants/tenant-branding.service';
 import { DirectoryService } from './directory/directory.service';
 import { RegulatorDiscoveryService } from './requests/discovery.service';
 import { RegulatorRequestsService } from './requests/requests.service';
@@ -56,6 +61,18 @@ const fakeSubscriptions = {
 /** A recipient id in URLs. */
 const RCP = '00000000-0000-4000-8000-0000000000c1';
 const fakeDiscovery = { discover: record('discover') };
+const fakeMonitors = {
+  list: record('monitors.list'), get: record('monitors.get'), save: record('monitors.save'),
+  remove: record('monitors.remove'), dryRun: record('monitors.dryRun'),
+};
+const fakeKeywords = {
+  list: record('rules.list'), create: record('rules.create'), update: record('rules.update'), remove: record('rules.remove'),
+  effective: record('rules.effective'), listForTenant: record('rules.listForTenant'),
+  createForTenant: record('rules.createForTenant'), removeForTenant: record('rules.removeForTenant'),
+};
+const fakeBranding = { get: record('branding.get'), replace: record('branding.replace'), uploadLogo: record('branding.uploadLogo') };
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+const ghanaMonitor = { source: configToMonitor('ghana', REGULATORS.ghana).source };
 
 /** A valid POST /me/subscriptions body. */
 const ghanaSubscription = {
@@ -93,6 +110,9 @@ describe('Regulator directory and requests: authorization', () => {
       .overrideProvider(RegulatorRequestsService).useValue(fakeRequests)
       .overrideProvider(DirectoryService).useValue(fakeDirectory)
       .overrideProvider(SubscriptionsService).useValue(fakeSubscriptions)
+      .overrideProvider(MonitorsAdminService).useValue(fakeMonitors)
+      .overrideProvider(KeywordRulesService).useValue(fakeKeywords)
+      .overrideProvider(TenantBrandingService).useValue(fakeBranding)
       .overrideProvider(RegulatorDiscoveryService).useValue(fakeDiscovery)
       .compile();
     app = moduleRef.createNestApplication({ logger: false });
@@ -224,6 +244,129 @@ describe('Regulator directory and requests: authorization', () => {
     await as('tenant-admin').delete(`${S}/recipients/not-a-guid`).expect(400);
     await as('tenant-admin').get('/me/subscriptions/Not A Key!').expect(400);
     expect(calls).toEqual([]);
+  });
+
+  it('keeps the monitoring admin tools away from bank users', async () => {
+    const M = '/admin/monitors/ghana';
+    for (const who of ['tenant-admin', 'tenant-viewer']) {
+      await as(who).get('/admin/monitors').expect(403);
+      await as(who).get(M).expect(403);
+      await as(who).put(M, ghanaMonitor).expect(403);
+      await as(who).delete(M).expect(403);
+      await as(who).post(`${M}/dry-run`).expect(403);
+      await as(who).get(`${M}/keywords`).expect(403);
+      await as(who).get('/admin/keyword-rules').expect(403);
+      await as(who).post('/admin/keyword-rules', { scope: 'global', kind: 'noise', keyword: 'x' }).expect(403);
+    }
+    await as(null).get('/admin/monitors').expect(401);
+    expect(calls).toEqual([]);
+  });
+
+  it('lets a platform admin configure, test and tune monitoring, recording who did it', async () => {
+    const M = '/admin/monitors/ghana';
+    await as('platform').get('/admin/monitors').expect(200);
+    await as('platform').put(M, ghanaMonitor).expect(200);
+    expect(calls.at(-1)).toEqual({
+      fn: 'monitors.save',
+      args: ['ghana', expect.objectContaining({ settings: expect.objectContaining({ silentFirstRun: true, useGlobalKeywords: true }) }), 'ops@platform.test'],
+    });
+    await as('platform').post(`${M}/dry-run`).expect(200);
+    expect(calls.at(-1)).toEqual({ fn: 'monitors.dryRun', args: ['ghana', { useAi: false, aiLimit: 10 }, 'ops@platform.test'] });
+    await as('platform').delete(M).expect(204);
+    await as('platform').post('/admin/keyword-rules', { scope: 'regulator', regulatorKey: 'ghana', kind: 'noise', keyword: 'Gold Coin' }).expect(201);
+    expect(calls.at(-1)).toEqual({
+      fn: 'rules.create',
+      args: [expect.objectContaining({ keyword: 'gold coin', effect: 'add', match: 'contains' }), 'ops@platform.test'],
+    });
+
+    calls.length = 0;
+    await as('platform').put(M, { source: { ...ghanaMonitor.source, listingLinkPattern: '([' } }).expect(400);
+    await as('platform').put(M, { ...ghanaMonitor, settings: { flagColors: ['red'] } }).expect(400);
+    await as('platform').post(`${M}/dry-run`, { useAi: true, aiLimit: 500 }).expect(400);
+    await as('platform').post('/admin/keyword-rules', { scope: 'global', regulatorKey: 'ghana', kind: 'noise', keyword: 'x' }).expect(400);
+    await as('platform').delete('/admin/keyword-rules/not-a-guid').expect(400);
+    await as('platform').get(`${M}/keywords?tenantId=nope`).expect(400);
+    expect(calls).toEqual([]);
+  });
+
+  it('lets a bank read its own keyword rules, and only its admins change them', async () => {
+    await as('tenant-viewer').get('/me/keyword-rules').expect(200);
+    expect(calls[0]).toEqual({ fn: 'rules.listForTenant', args: [tenantA.id] });
+    await as('tenant-viewer').post('/me/keyword-rules', { kind: 'noise', keyword: 'x' }).expect(403);
+    await as('tenant-viewer').delete(`/me/keyword-rules/${RCP}`).expect(403);
+    await as('platform').get('/me/keyword-rules').expect(403);
+
+    await as('tenant-admin').post('/me/keyword-rules', { kind: 'noise', keyword: 'Speech' }).expect(201);
+    expect(calls.at(-1)).toEqual({
+      fn: 'rules.createForTenant',
+      args: [tenantA.id, 'admin@bank-a.test', expect.objectContaining({ kind: 'noise', keyword: 'speech' })],
+    });
+    await as('tenant-admin').delete(`/me/keyword-rules/${RCP}`).expect(204);
+    expect(calls.at(-1)).toEqual({ fn: 'rules.removeForTenant', args: [tenantA.id, 'admin@bank-a.test', RCP] });
+
+    calls.length = 0;
+    await as('tenant-admin').post('/me/keyword-rules', { kind: 'require', keyword: 'x' }).expect(400);
+    await as('tenant-admin').post('/me/keyword-rules', { kind: 'noise', keyword: 'x', tenantId: tenantA.id }).expect(400);
+    await as('tenant-admin').post('/me/keyword-rules', { kind: 'noise', keyword: 'x', scope: 'global' }).expect(400);
+    expect(calls).toEqual([]);
+  });
+
+  it('lets bank users read their branding, and only bank admins change it', async () => {
+    const api = () => request(app.getHttpServer());
+    const logo = (who: string, file: Buffer, type = 'image/png') =>
+      api()
+        .post('/tenant/branding/logo')
+        .set('x-api-token', API_TOKEN)
+        .set('Cookie', `rm_session=${t(who)}`)
+        .attach('file', file, { filename: 'logo.png', contentType: type });
+
+    await as(null).get('/tenant/branding').expect(401);
+    await as('platform').get('/tenant/branding').expect(403);
+    await as('tenant-viewer').put('/tenant/branding', { displayName: 'X' }).expect(403);
+    await logo('tenant-viewer', PNG).expect(403);
+    await logo('platform', PNG).expect(403);
+    expect(calls).toEqual([]);
+
+    await as('tenant-viewer').get('/tenant/branding').expect(200);
+    expect(calls[0]).toEqual({ fn: 'branding.get', args: [tenantA.id] });
+
+    await as('tenant-admin')
+      .put('/tenant/branding', { displayName: 'Bank A', primaryColor: '#ff6600', logoUrl: 'https://cdn.example/logo.png' })
+      .expect(200);
+    expect(calls.at(-1)).toEqual({
+      fn: 'branding.replace',
+      args: [tenantA.id, 'admin@bank-a.test', { displayName: 'Bank A', primaryColor: '#FF6600', logoUrl: 'https://cdn.example/logo.png' }],
+    });
+
+    await logo('tenant-admin', PNG).expect(200);
+    expect(calls.at(-1)).toEqual({
+      fn: 'branding.uploadLogo',
+      args: [tenantA.id, 'admin@bank-a.test', expect.objectContaining({ mimetype: 'image/png', size: PNG.length })],
+    });
+  });
+
+  it('validates branding, and the old /admin branding routes are gone', async () => {
+    const put = (body: object) => as('tenant-admin').put('/tenant/branding', body);
+    await put({ tenantId: tenantA.id, displayName: 'X' }).expect(400);
+    await put({ primaryColor: 'orange' }).expect(400);
+    await put({ secondaryColor: '#FFF' }).expect(400);
+    await put({ logoUrl: 'http://cdn.example/logo.png' }).expect(400);
+    await put({ logoUrl: 'javascript:alert(1)' }).expect(400);
+    await put({ footerText: 'x'.repeat(501) }).expect(400);
+    await put({ subjectPrefix: 'x'.repeat(41) }).expect(400);
+
+    const upload = (file: Buffer, type: string) =>
+      request(app.getHttpServer())
+        .post('/tenant/branding/logo')
+        .set('x-api-token', API_TOKEN)
+        .set('Cookie', `rm_session=${t('tenant-admin')}`)
+        .attach('file', file, { filename: 'logo', contentType: type });
+    await upload(Buffer.from('<svg onload="alert(1)"/>'), 'image/svg+xml').expect(400);
+    await upload(Buffer.alloc(2 * 1024 * 1024 + 1, 1), 'image/png').expect(413);
+    expect(calls).toEqual([]);
+
+    await as('tenant-admin').post('/admin/branding', { tenantId: tenantA.id, displayName: 'X' }).expect(404);
+    await as('tenant-admin').post('/admin/Logo').expect(404);
   });
 
   it('keeps platform admins (no tenant) out of tenant-only routes', async () => {

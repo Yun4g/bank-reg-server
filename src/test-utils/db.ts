@@ -27,7 +27,7 @@ export async function openTestDb(): Promise<Db> {
 }
 
 export async function wipe(db: Db): Promise<void> {
-  await db.$executeRaw`truncate audit_log, runs, consumed_tokens, regulator_requests, subscription_publications, deliveries, publications, subscription_recipients, keyword_rules, tenant_branding, tenant_regulators, tenant_users, tenants, regulator_sources, regulator_jurisdictions, regulator_monitors, regulators, countries cascade`;
+  await db.$executeRaw`truncate ai_usage, run_locks, audit_log, runs, consumed_tokens, regulator_requests, subscription_publications, deliveries, publications, subscription_recipients, keyword_rules, tenant_branding, tenant_regulators, tenant_users, tenants, regulator_sources, regulator_jurisdictions, regulator_monitors, regulators, countries cascade`;
 }
 
 let counter = 0;

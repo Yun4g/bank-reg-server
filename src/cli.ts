@@ -4,7 +4,7 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { appConfig } from './config/app.config';
 import { FileLogger } from './common/file-logger';
-import { MonitorService } from './monitor/monitor.service';
+import { PipelineService } from './pipeline/pipeline.service';
 
 
 async function main() {
@@ -13,7 +13,12 @@ async function main() {
     logger: new FileLogger(appConfig().logFile),
   });
   try {
-    await app.get(MonitorService).run(key, { triggeredBy: 'scheduler' });
+    // Runs through the pipeline switch, so a regulator on the database pipeline is
+    // never also run by the legacy path (and the run lock covers the CLI too).
+    const result = await app.get(PipelineService).run(key, { triggeredBy: 'scheduler', trigger: 'cli' });
+    if (result.pipeline === 'database' && process.env.GITHUB_ACTIONS) {
+      console.warn(`${key} is on the database pipeline; disable its GitHub workflow (see docs/phases/CUTOVER_RUNBOOK.md).`);
+    }
   } finally {
     await app.close();
   }
