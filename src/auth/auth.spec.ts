@@ -51,6 +51,8 @@ describeIfDb('Magic-link sign-in (needs TEST_DATABASE_URL)', () => {
     process.env.MONITOR_API_TOKEN = TOKEN;
     process.env.STATE_DIR = dir;
     process.env.PLATFORM_ADMIN_EMAILS = 'Owner@Platform.example';
+    // The per-IP HTTP limit is tested in api.spec; here it would cut the suite short.
+    process.env.AUTH_RATE_LIMIT_PER_MINUTE = '1000';
     process.env.WEB_APP_URL = 'http://web.test';
     process.env.JWT_SECRET = 'auth-test-jwt-secret-0123456789abcdef0123456789';
     resetAppConfig();
@@ -66,8 +68,9 @@ describeIfDb('Magic-link sign-in (needs TEST_DATABASE_URL)', () => {
     mailer.sent = [];
     app.get(AuthService).resetRateLimits();
     await wipe(db);
+    const owner = await app.get(AuthService).issueSession('owner@platform.example', 'platform', null);
     await as(api().post('/admin/tenants'))
-      .set('x-actor', 'owner@platform.example')
+      .set('Cookie', `rm_session=${owner.token}`)
       .send({ name: 'Acme Bank', slug: 'acme', adminEmail: 'admin@acme.example' })
       .expect(201);
     // These tests are about magic links, so treat the invitation as accepted.

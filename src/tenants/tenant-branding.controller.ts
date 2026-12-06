@@ -7,10 +7,7 @@ import { parseOr400 } from '../common/validation';
 import { LOGO_MIME_TYPES, MAX_LOGO_BYTES, TenantBranding, updateBrandingSchema } from './dto/tenant-branding.dto';
 import { TenantBrandingService } from './tenant-branding.service';
 
-/**
- * The signed-in bank's email branding. Any user of the bank can read it;
- * only its admins can change it. The bank always comes from the session.
- */
+
 @Controller('tenant/branding')
 export class TenantBrandingController {
   constructor(private readonly branding: TenantBrandingService) {}
@@ -27,7 +24,7 @@ export class TenantBrandingController {
     return this.branding.replace(tenantIdOf(viewer), viewer.email, parseOr400(updateBrandingSchema, body ?? {}));
   }
 
-  /** multipart/form-data, field "file": PNG, JPEG or WebP up to 2 MB. Stores the URL as logoUrl. */
+
   @Post('logo')
   @HttpCode(200)
   @RequireSession('tenant-admin')

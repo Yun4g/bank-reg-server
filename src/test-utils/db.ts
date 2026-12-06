@@ -1,3 +1,6 @@
+// Load .env first, so every DB suite sees TEST_DATABASE_URL the same way
+// (to skip them: TEST_DATABASE_URL= npx jest).
+import 'dotenv/config';
 import { createDb, Db } from '../db/database';
 import { migrateToLatest } from '../db/migrate-runner';
 import { RunRecord } from '../history/run-record';

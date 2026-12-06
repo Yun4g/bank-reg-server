@@ -10,7 +10,7 @@ import { MonitorService } from './monitor.service';
 import { StateService } from './state.service';
 import { FileRegulatorConfigSource } from '../monitoring/regulator-config.source';
 import { REGULATORS } from '../config/regulators.config';
-
+import { describe, expect, it, jest } from '@jest/globals';
 /** Only the history recording around the pipeline is tested here. */
 function build(opts: { items?: MonitorItem[]; fetchError?: Error; history?: Partial<RunHistoryStore> }) {
   const appended: RunRecord[] = [];
@@ -133,7 +133,7 @@ describe('MonitorService dry run', () => {
   function build(items: MonitorItem[], seen: string[] = ['old']) {
     const save = jest.fn();
     const send = jest.fn();
-    const append = jest.fn();
+    const append = jest.fn<RunHistoryStore['append']>(async () => undefined);
     const isRelevant = jest.fn(async () => true);
     const service = new MonitorService(
       { load: () => new Set(seen), save } as unknown as StateService,

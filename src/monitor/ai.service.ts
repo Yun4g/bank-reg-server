@@ -5,14 +5,8 @@ import { RegulatorConfig } from '../config/regulator.types';
 import { errMsg, parseModelJson } from '../common/text.utils';
 import { Analysis, ExtractedContent, MonitorItem } from './item.types';
 
-/**
- * Who a briefing is for. The prompts are built from this instead of fixed wording,
- * so the same code serves every bank (Phase 6).
- *
- * The shared pipeline uses a bank-neutral context (sharedBriefingContext): relevance and
- * the analysis are done once per publication for every subscriber. The legacy single-bank
- * path passes legacyBriefingContext() from app.config.ts until it is retired.
- */
+
+
 export interface BriefingContext {
   /** Who is analysing: 'a banking compliance analyst'. */
   analyst: string;
@@ -75,10 +69,7 @@ export class AiService {
     return this.modelOverride ?? appConfig().claudeModel;
   }
 
-  /**
-   * Newer models think before answering and the thinking counts against max_tokens,
-   * so they get room for it; claude-haiku-4-5 keeps the original limits.
-   */
+ 
   private maxTokens(n: number): number {
     return /^claude-(haiku|sonnet|opus)-4-5|^claude-3/.test(this.model()) ? n : Math.max(n, 16_000);
   }

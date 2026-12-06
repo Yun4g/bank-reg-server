@@ -1,0 +1,574 @@
+REGULATORY MONITOR API: ENDPOINT REFERENCE FOR THE FRONTEND
+=============================================================
+Backend: NestJS API. Generated from the source on 2026-12-07.
+Use this file to build the web app (Next.js or similar) against the API.
+
+
+-------------------------------------------------------------
+0. GLOBAL RULES (apply to every request)
+-------------------------------------------------------------
+
+BASE URL
+  Configured in the web app, e.g. API_URL=http://localhost:3000
+
+REQUIRED HEADERS
+  x-api-token: <MONITOR_API_TOKEN>
+      Required on every route EXCEPT the ones marked [PUBLIC].
+      This is a server secret. Call the API from the web app's SERVER side
+      (Next.js route handlers / server actions), never from browser JavaScript.
+  x-client-ip: <end user's IP address>
+      Send on every call. Rate limits are per end user; without it all users
+      share one limit (the web server's IP).
+  Content-Type: application/json   (for bodies; logo upload is multipart)
+
+SESSION (who is signed in)
+  The session is a JWT in the HttpOnly cookie  rm_session  (SameSite=Lax, Secure).
+  - The API sets it in the Set-Cookie header of POST /auth/verify and
+    POST /auth/invitations/accept. It is never in a response body.
+  - The web app must pass the browser's rm_session cookie through to the API
+    on every call (Cookie: rm_session=...) and pass Set-Cookie back to the browser.
+  - The bank (tenant) is ALWAYS taken from the session. Never send a tenantId
+    for "my bank" routes.
+
+ACCESS LEVELS (used below)
+  [PUBLIC]          no token, no session
+  [TOKEN]           x-api-token only, no session needed
+  [SIGNED-IN]       any valid session (platform admin or bank user)
+  [TENANT]          a bank user (admin or viewer)
+  [TENANT-ADMIN]    a bank user with role "admin"
+  [PLATFORM-ADMIN]  an address in PLATFORM_ADMIN_EMAILS
+
+ERRORS
+  Body: { "statusCode": 400, "message": "<text>", "error": "Bad Request" }
+  Validation errors list every problem in message, separated by "; ",
+  e.g. "email: Invalid email address; type: Invalid option".
+  400 invalid input
+  401 missing/invalid x-api-token, or no/expired session ("Not signed in.")
+  403 signed in but not allowed
+  404 not found. ALSO returned for another bank's data (never reveals it exists)
+  409 conflict (e.g. a run already in progress)
+  429 rate limit, or "Run now" used again within 15 minutes
+  503 feature not configured on the server
+
+RATE LIMITS (per end user, per minute; 429 when exceeded)
+  all routes 300 · /auth/* 10 · POST /monitor/:regulator/run 6
+
+DATES: ISO 8601 strings in UTC, e.g. "2026-12-07T09:15:00.000Z".
+REGULATOR KEY: lower-case slug, e.g. "ghana", "nigeria", "uk-pra".
+IDs: UUIDs.
+
+
+-------------------------------------------------------------
+1. HEALTH
+-------------------------------------------------------------
+
+GET /health                                   [TOKEN]
+  200 { "status": "ok" }
+
+GET /health/ready                             [TOKEN]
+  200 { "status": "ok", "database": "ok" }
+
+
+-------------------------------------------------------------
+2. SIGN-IN (magic links, no passwords)          rate limit 10/min
+-------------------------------------------------------------
+
+Flow:
+  1. User enters email -> POST /auth/magic-link
+  2. User clicks the emailed link: <WEB_APP_URL>/signin/verify?token=...
+  3. The verify page calls POST /auth/verify { token } and forwards Set-Cookie
+  4. The app calls GET /auth/session to learn who is signed in
+
+POST /auth/magic-link                         [TOKEN]
+  Body: { "email": "ada@bank.com", "kind": "tenant" | "platform" }
+        kind "platform" = the admin sign-in page; "tenant" = bank users.
+  202 { "ok": true }
+  Always 202, even for unknown addresses (never reveals who has an account).
+
+POST /auth/verify                             [TOKEN]
+  Body: { "token": "<token from the link>" }
+  200 { "expiresAt": "2026-12-07T17:00:00.000Z", "kind": "tenant" | "platform" }
+  + Set-Cookie: rm_session=...
+  401 when the link is invalid, expired or already used (links are single use).
+
+GET /auth/session                             [TOKEN] (reads the cookie)
+  200, one of:
+    { "status": "ok", "kind": "tenant" | "platform", "viewer": Viewer }
+    { "status": "denied", "kind": "...", "reason": "not-registered" | "suspended", "email": "..." }
+  401 when there is no valid session.
+
+  Viewer = {
+    "email": "ada@bank.com",
+    "name": "Ada Obi",
+    "role": "platform_admin" | "admin" | "viewer",
+    "isPlatformAdmin": false,
+    "canRun": true,                       // may press "Run now"
+    "tenant": { "id": "uuid", "name": "Bank A", "slug": "bank-a" } | null,
+    "regulators": "all" | ["ghana", "kenya"]   // subscribed regulator keys
+  }
+  Use viewer.role / isPlatformAdmin to decide which screens to show.
+
+POST /auth/logout                             [TOKEN]
+  204, clears the cookie.
+
+INVITATIONS (a platform admin adds a bank user; they get an email link
+<WEB_APP_URL>/invite?token=...)
+
+POST /auth/invitations/preview                [TOKEN]
+  Body: { "token": "..." }
+  200 { "email": "...", "role": "admin" | "viewer",
+        "tenant": { "name": "Bank A", "slug": "bank-a" }, "expiresAt": "..." }
+  Show this on the "accept invitation" page. It does NOT use the invitation.
+
+POST /auth/invitations/accept                 [TOKEN]
+  Body: { "token": "...", "displayName"?: "Ada Obi" }
+  200 { "expiresAt": "...", "kind": "tenant" } + Set-Cookie (signed in)
+
+
+-------------------------------------------------------------
+3. REGULATOR DIRECTORY (search regulators to subscribe to)
+-------------------------------------------------------------
+
+GET /directory/regulators                     [SIGNED-IN]
+  Query (all optional):
+    q                 text search (name, short name, country)
+    country           ISO2 code or country name
+    category          one of the categories below
+    monitoringStatus  not_configured | configured | testing | ready | failed
+    subscribable      "true" | "false"
+    page              default 1
+    pageSize          default 20, max 100
+  200 { "items": DirectoryEntry[], "total": 123, "page": 1, "pageSize": 20 }
+
+  DirectoryEntry = {
+    "key": "ghana",
+    "name": "Bank of Ghana",
+    "nameEnglish": null,
+    "shortName": "BoG",
+    "country": { "iso2": "GH", "name": "Ghana" } | null,
+    "subJurisdiction": null,
+    "jurisdictionType": "national" | "regional" | "international",
+    "jurisdictions": [{ "iso2": "GH", "name": "Ghana" }],
+    "category": "central_bank",
+    "categoryLabel": "Central bank",
+    "functions": ["central_bank", "banking_supervisor"],
+    "website": "https://www.bog.gov.gh",
+    "monitoringStatus": "ready",
+    "subscribable": true        // only true ones can be subscribed to
+  }
+  Categories: central_bank, banking_supervisor, prudential_authority,
+    securities_regulator, insurance_regulator, pension_regulator,
+    financial_intelligence_unit, aml_supervisor, payments_regulator,
+    deposit_insurer, microfinance_supervisor, other_financial_supervisor,
+    tax_authority
+
+GET /directory/regulators/:key                [SIGNED-IN]
+  200 DirectoryEntry · 404 unknown key
+
+GET /directory/countries                      [SIGNED-IN]
+  200 [{ "iso2": "GH", "iso3": "GHA", "name": "Ghana", "regulatorCount": 3 }]
+
+
+-------------------------------------------------------------
+4. BANK: PROFILE AND BRANDING
+-------------------------------------------------------------
+
+GET /tenant/profile                           [TENANT]
+PATCH /tenant/profile                         [TENANT-ADMIN]
+  PATCH body (send only fields to change; null clears an optional field):
+    {
+      "name"?: "Bank A",                        // 2-120
+      "legalName"?: "Bank A Holdings Plc" | null,
+      "hqCountryCode"?: "NG" | null,            // ISO2
+      "businessContext"?: "..." | null,         // <=1000, given to the AI
+      "defaultAudience"?: "Group Compliance" | null
+    }
+  200 TenantProfile = {
+    "id": "uuid", "slug": "bank-a", "name": "Bank A",
+    "legalName": null, "hqCountryCode": "NG",
+    "businessContext": null, "defaultAudience": null,
+    "status": "active",
+    "missing": ["legalName", "businessContext"],   // onboarding should ask for these
+    "profileComplete": false,
+    "createdAt": "...", "updatedAt": "..."
+  }
+
+GET /tenant/branding                          [TENANT]
+PUT /tenant/branding                          [TENANT-ADMIN]
+  PUT replaces everything: a field left out or null returns to the default.
+  Body:
+    {
+      "displayName"?: "Bank A" | null,
+      "logoUrl"?: "https://..." | null,          // https only
+      "primaryColor"?: "#AA0000" | null,         // #RRGGBB
+      "secondaryColor"?: "#FFEEEE" | null,
+      "footerText"?: "..." | null,               // <=500
+      "subjectPrefix"?: "[Compliance]" | null    // <=40
+    }
+  200 TenantBranding = { ...the fields above..., "isDefault": false, "updatedAt": "..." | null }
+
+POST /tenant/branding/logo                    [TENANT-ADMIN]
+  multipart/form-data, field name "file". PNG, JPEG or WebP, max 2 MB.
+  200 TenantBranding (logoUrl set) · 400 wrong type/size · 503 uploads not configured
+
+
+-------------------------------------------------------------
+5. BANK: SUBSCRIPTIONS AND RECIPIENTS
+-------------------------------------------------------------
+
+A subscription = one of the bank's entities watching one regulator.
+Recipient types: "to" (at least one required), "cc", "review" (gets
+large batches marked REVIEW REQUIRED instead of the to/cc list).
+Max 50 recipients. Emails are stored lower-case.
+
+GET /me/subscriptions                         [TENANT]
+  200 SubscriptionView[]
+
+POST /me/subscriptions                        [TENANT-ADMIN]
+  Body:
+    {
+      "regulatorKey": "ghana",
+      "entityName"?: "Bank A Ghana Ltd",          // 2-200, shown in emails
+      "briefingLanguage"?: "en",                  // ISO 639-1, default "en"
+      "audience": "Compliance team",              // 1-120, REQUIRED
+      "recipients": [
+        { "email": "a@bank.com", "type": "to", "label"?: "Compliance" },
+        { "email": "b@bank.com", "type": "cc" }
+      ]
+    }
+  201 SubscriptionView
+  The regulator must be subscribable (active and ready). Only publications from
+  now on are sent (no back catalogue).
+
+GET /me/subscriptions/:key                    [TENANT]
+  200 SubscriptionView · 404
+
+PATCH /me/subscriptions/:key                  [TENANT-ADMIN]
+  Body (at least one): { "entityName"?: string|null, "briefingLanguage"?: "fr",
+                         "audience"?: string|null, "active"?: false }
+  "active": false pauses the subscription; true resumes it.
+  200 SubscriptionView
+
+DELETE /me/subscriptions/:key                 [TENANT-ADMIN]
+  Unsubscribes (removes its recipients).
+
+SubscriptionView = {
+  "regulatorKey": "ghana",
+  "entityName": "Bank A Ghana Ltd" | null,
+  "briefingLanguage": "en",
+  "audience": "Compliance team" | null,
+  "effectiveAudience": "Compliance team" | null,   // audience or the bank default
+  "active": true,
+  "activeFrom": "...",
+  "recipients": Recipient[],
+  "receiving": true,                 // false = briefings are NOT going out
+  "issues": [] | ["paused" | "no_primary_recipient" | "regulator_unavailable"],
+  "createdAt": "...", "updatedAt": "...",
+  "regulator": DirectoryEntry
+}
+Recipient = {
+  "id": "uuid", "email": "a@bank.com", "type": "to" | "cc" | "review",
+  "label": "Compliance" | null,
+  "invalidAt": null | "...",         // set when the address bounced: show a warning
+  "invalidReason": null | "hard_bounce" | "invalid_email" | "blocked" | "spam" | "unsubscribed",
+  "createdAt": "..."
+}
+Show "issues" and "invalidAt" prominently: they explain why a bank gets no email.
+
+GET    /me/subscriptions/:key/recipients        [TENANT]        200 Recipient[]
+POST   /me/subscriptions/:key/recipients        [TENANT-ADMIN]
+  Body: { "email": "c@bank.com", "type"?: "to"|"cc"|"review", "label"?: string|null }
+PUT    /me/subscriptions/:key/recipients        [TENANT-ADMIN]
+  Replace the whole list. Body: { "recipients": [ {email,type,label}, ... ] }
+  Must contain at least one "to"; no duplicate emails.
+PATCH  /me/subscriptions/:key/recipients/:id    [TENANT-ADMIN]
+  Body (at least one): { "type"?: "cc", "label"?: string|null }
+DELETE /me/subscriptions/:key/recipients/:id    [TENANT-ADMIN]
+  Refused (400) if it would leave an active subscription with no "to".
+
+POST /me/recipients/:id/revalidate            [TENANT-ADMIN]
+  Re-enable an address marked invalid after a bounce (after fixing it).
+  200 { "id": "uuid", "email": "...", "invalidAt": null } · 404 not this bank's
+
+
+-------------------------------------------------------------
+6. BANK: OWN KEYWORD RULES (optional fine-tuning)
+-------------------------------------------------------------
+
+GET /me/keyword-rules                         [TENANT]
+  200 KeywordRule[]
+
+POST /me/keyword-rules                        [TENANT-ADMIN]
+  Body:
+    {
+      "kind": "hard_exclude" | "noise" | "instrument",
+          // hard_exclude/noise = hide items with this word,
+          // instrument = make sure items with this word are kept
+      "keyword": "treasury bill",               // <=100, stored lower-case
+      "effect"?: "add" | "suppress",            // suppress = switch off a platform rule
+      "match"?: "contains" | "word",            // default contains
+      "regulatorKey"?: "ghana",                 // omit = all the bank's regulators
+      "note"?: "why"
+    }
+  201 KeywordRule
+
+DELETE /me/keyword-rules/:id                  [TENANT-ADMIN]
+
+KeywordRule = { "id", "scope": "global"|"regulator"|"tenant", "regulatorKey": null|"ghana",
+  "tenantId": null|"uuid", "kind", "effect", "keyword", "match", "note": null|string,
+  "active": true, "createdBy": "email", "createdAt": "..." }
+
+
+-------------------------------------------------------------
+7. BANK: EMAIL HISTORY, ARCHIVE, RUNS
+-------------------------------------------------------------
+
+GET /me/deliveries                            [TENANT]
+  Query: limit (1-200, default 50), regulator?, status? (pending|sent|failed)
+  200 Delivery[] newest first
+
+GET /me/deliveries/:id                        [TENANT]
+  200 Delivery + { "publications": Publication[] } · 404 not this bank's
+
+Delivery = {
+  "id": "uuid", "regulatorKey": "ghana", "entityName": "Bank A Ghana Ltd",
+  "status": "pending" | "sent" | "failed",
+  "reviewMode": false,               // true = sent to review recipients as a bulk batch
+  "subject": "BoG: Notice on ...",
+  "to": ["a@bank.com"], "cc": [],
+  "attempts": 1, "error": null | "text",
+  "sentAt": "..." | null, "createdAt": "...",
+  "publicationCount": 2
+}
+Publication = {
+  "id": "uuid", "regulatorKey": "ghana",
+  "title": "Notice on capital requirements", "titleEnglish": null,
+  "link": "https://...", "publishedAt": "..." | null, "firstSeenAt": "...",
+  "decision": "sent" | "review" | ...,
+  "analysis": { "summary": "...", "learning_points": ["..."], "call_to_action": ["..."] } | null
+}
+
+GET /me/publications                          [TENANT]
+  The briefing archive: every publication the bank was sent.
+  Query: limit (default 50), regulator?, q? (search in title, min 2 chars)
+  200 Publication[] newest first
+
+GET /runs                                     [SIGNED-IN]
+  Query: regulator? | regulators? (comma-separated), limit (1-200, default 50)
+  Banks only see runs of regulators they subscribe to, with platform details hidden.
+  200 Run[]
+GET /runs/:id                                 [SIGNED-IN]   200 Run · 404
+
+Run = {
+  "id": "uuid", "regulator": "ghana",
+  "startedAt": "...", "finishedAt": "...",
+  "status": "success" | "failed" | "review",
+  "outcome": "nothing-new" | "sent" | "silent-first-run" | "no-items" | ...,
+  "counts": { "retrieved", "alreadySeen", "newItems", "agedOut",
+              "yearFiltered", "classified", "relevant" },   // all numbers
+  "titlesSent": [],                   // empty for banks
+  "routing": null,                    // null for banks
+  "testMode": false,
+  "triggeredBy": "scheduler" | "platform" | "another user" | "<email>",
+  "error": null | "The run failed. The platform team has been notified.",
+  "deliveriesCount"?: 3,
+  "trigger"?: "schedule" | "manual" | "cli",
+  "triggeredByTenantId"?: null | "uuid",
+  "pipeline"?: "legacy" | "shadow" | "database"
+}
+
+POST /monitor/:regulator/run                  [SIGNED-IN]   ("Run now" button)
+  Query: wait = "true" (default, waits for the result) | "false" (returns at once)
+  Platform admins: any regulator. Bank ADMINS: only subscribed regulators,
+  at most once per 15 minutes per bank (429 with a message). Viewers: 403.
+  wait=false -> 202 { "runId": "uuid", "regulator": "ghana", "status": "started" }
+  wait=true  -> 200 run result (status, counts, deliveriesCount, ...)
+  409 if a run is already in progress. Show viewer.canRun to decide whether to show the button.
+
+
+-------------------------------------------------------------
+8. BANK: REQUEST A MISSING REGULATOR
+-------------------------------------------------------------
+
+POST /me/regulator-requests                   [TENANT-ADMIN]
+  Body:
+    {
+      "countryIso2": "NG",
+      "requestedName": "Securities and Exchange Commission Nigeria",
+      "requestedWebsite"?: "https://sec.gov.ng",
+      "requestedCategory"?: "securities_regulator",
+      "description"?: "why we need it",
+      "regulatorKey"?: "nigeria-sec"     // when asking for one that is listed but not yet available
+    }
+  201 Request · 409 duplicate open request
+  May answer with a pointer to an already-available regulator instead.
+
+GET /me/regulator-requests?status=            [TENANT]   200 Request[]
+GET /me/regulator-requests/:id                [TENANT]   200 Request
+
+Request = { "id", "countryIso2", "requestedName", "requestedWebsite", "requestedCategory",
+  "description", "status": "pending"|"investigating"|"approved"|"rejected"|"already_exists",
+  "adminNotes": null|string, "regulatorKey": null|string, "requestedBy": "email",
+  "createdAt", "updatedAt" }
+  (status values come from the database enum; show adminNotes to the bank.)
+
+
+-------------------------------------------------------------
+9. BANK: DATA EXPORT
+-------------------------------------------------------------
+
+GET /me/export                                [TENANT-ADMIN]
+  200 JSON download (Content-Disposition: attachment; filename="tenant-export.json")
+  { "exportVersion": 1, "exportedAt", "tenant", "users", "subscriptions",
+    "keywordRules", "deliveries", "decisions", "aiUsage", "auditLog", "regulatorRequests" }
+
+
+-------------------------------------------------------------
+10. PLATFORM ADMIN: BANKS (TENANTS) AND USERS
+-------------------------------------------------------------
+All [PLATFORM-ADMIN]. The acting admin recorded in the audit log is taken from
+the session. Do NOT send an x-actor header (it is ignored).
+
+GET   /admin/tenants                          200 TenantSummary[]
+POST  /admin/tenants
+  Body: { "name": "Bank A", "slug": "bank-a", "adminEmail": "ada@bank.com",
+          "adminDisplayName"?: "Ada Obi" }
+  slug: lower-case letters, digits, single hyphens, 3-60. The admin is invited by email.
+  201 TenantDetail
+GET   /admin/tenants/:id                      200 TenantDetail
+PATCH /admin/tenants/:id
+  Body: { "name"?, "legalName"?, "hqCountryCode"?, "businessContext"?,
+          "defaultAudience"?, "status"?: "active" | "suspended" }
+PUT   /admin/tenants/:id/regulators           Body: { "regulators": ["ghana","kenya"] }
+POST  /admin/tenants/:id/users                Body: { "email", "role": "admin"|"viewer", "displayName"? }
+PATCH /admin/tenants/:id/users/:userId        Body: { "role"?, "displayName"?: string|null }
+POST  /admin/tenants/:id/users/:userId/invitation   resend the invitation email
+DELETE /admin/tenants/:id/users/:userId
+GET   /admin/audit?limit=50&tenantId=         200 AuditEntry[]
+
+TenantSummary = { "id", "slug", "name", "status": "active"|"suspended",
+  "createdAt", "updatedAt", "regulators": ["ghana"], "userCount": 3, "adminCount": 1 }
+TenantDetail = TenantSummary + { "users": TenantUser[] }
+TenantUser = { "id", "email", "role": "admin"|"viewer", "displayName": null|string,
+  "status": "invited"|"active"|"disabled", "activatedAt": null|"...", "createdAt" }
+AuditEntry = { "id", "actor": "email", "action": "tenant.created", "tenantId": null|"uuid",
+  "tenantName": null|string, "details": {...}, "createdAt" }
+
+GET /admin/tenants/:id/export                 [PLATFORM-ADMIN]   same as /me/export
+
+
+-------------------------------------------------------------
+11. PLATFORM ADMIN: DIRECTORY AND REGULATOR REQUESTS
+-------------------------------------------------------------
+
+GET   /admin/directory/regulators             [PLATFORM-ADMIN]  same query as /directory/regulators
+GET   /admin/directory/regulators/:key        [PLATFORM-ADMIN]
+PATCH /admin/directory/regulators/:key        [PLATFORM-ADMIN]
+  Body (any of): { "status"?: "draft"|"active"|"inactive",
+    "monitoringStatus"?: "not_configured"|"configured"|"testing"|"ready"|"failed",
+    "verificationStatus"?: "unverified"|"verified"|"needs_review",
+    "reviewNote"?, "name"?, "nameEnglish"?, "shortName"?, "website"?,
+    "description"?, "category"? }
+  Setting monitoringStatus "ready" makes a regulator subscribable (it needs a
+  monitor configured first, otherwise 422).
+
+GET  /admin/regulator-requests?status=&page=&pageSize=   [PLATFORM-ADMIN]
+GET  /admin/regulator-requests/:id
+     AdminRequest = Request + { "tenant": {id,name,slug}, "reviewedBy", "reviewedAt",
+                                "discovery": {...}|null, "similarOpenRequests": 2 }
+POST /admin/regulator-requests/:id/investigate   Body: { "notes"? }
+POST /admin/regulator-requests/:id/discover      looks the regulator up automatically
+POST /admin/regulator-requests/:id/approve
+  Body, either link an existing one:  { "regulatorKey": "nigeria-sec", "notes"? }
+  or create a new one: { "regulator": { "key", "name", "category", "countryIso2"?,
+     "shortName"?, "nameEnglish"?, "jurisdictionType"?, "jurisdictions"?, "functions"?,
+     "website"?, "description"?, "publicationLanguage"? }, "notes"? }
+POST /admin/regulator-requests/:id/reject        Body: { "reason": "min 3 chars" }
+POST /admin/regulator-requests/:id/mark-existing Body: { "regulatorKey", "notes"? }
+
+
+-------------------------------------------------------------
+12. PLATFORM ADMIN: MONITORS (how each website is read)
+-------------------------------------------------------------
+All [PLATFORM-ADMIN]. Full field list for the monitor body: docs/MONITORING_CONFIG.md
+
+GET    /admin/monitors                        list of monitor summaries
+GET    /admin/monitors/:key                   one monitor (source + settings)
+PUT    /admin/monitors/:key                   Body: { "source": {...}, "settings"?: {...} }
+DELETE /admin/monitors/:key
+POST   /admin/monitors/:key/dry-run           Body: { "useAi"?: false, "aiLimit"?: 10 }
+  Fetches and classifies WITHOUT sending or saving anything.
+  200 { "regulator", "checkedAt", "durationMs", "ok", "error": null|string,
+        "retrieved", "firstRun", "silentFirstRun", "counts": {...},
+        "wouldGoToReview": false,
+        "items": [{ "title", "link", "date": null|"...",
+                    "decision": "send"|"skip"|"undecided", "stage", "detail" }] }
+GET    /admin/monitors/:key/keywords?tenantId=   the resolved keyword layers
+PUT    /admin/monitors/:key/pipeline          Body: { "mode": "legacy"|"shadow"|"database" }
+  200 { "regulator", "pipeline", "previous" }
+
+GET    /admin/keyword-rules?scope=&regulatorKey=&tenantId=&kind=
+POST   /admin/keyword-rules
+  Body: { "scope": "global"|"regulator"|"tenant", "regulatorKey"?, "tenantId"?,
+          "kind", "keyword", "effect"?, "match"?, "note"? }
+  (regulator scope needs regulatorKey; tenant scope needs tenantId)
+PATCH  /admin/keyword-rules/:id               Body: { "active"?, "match"?, "note"? }
+DELETE /admin/keyword-rules/:id
+
+GET /regulators                               [PLATFORM-ADMIN]  configured regulators (summaries)
+GET /regulators/:key                          [PLATFORM-ADMIN]
+GET /regulators/:key/status                   [PLATFORM-ADMIN]
+  200 { "regulator", "inProgress": false, "lastRun": Run|null,
+        "seenCount": 1234|null, "testMode": false, "pipeline": "database" }
+
+
+-------------------------------------------------------------
+13. PLATFORM ADMIN: DELIVERIES, COST, METRICS
+-------------------------------------------------------------
+All [PLATFORM-ADMIN].
+
+GET  /admin/deliveries?limit=&tenantId=&status=&dead=true
+  200 (Delivery + { "tenantId", "tenantName" })[]
+  dead=true = failed and out of automatic retries (5 attempts): needs a person.
+POST /admin/deliveries/:id/retry
+  200 { "id", "status", "error", "attempts" }  (never resends a sent one:
+      { "id", "status": "sent", "message": "Already sent; not sent again." })
+POST /admin/recipients/:id/revalidate          re-enable a bounced address (any bank)
+
+GET /admin/ai-usage?days=30                    (1-366)
+  200 { "since": "...", "rows": [{ "tenantId": null|"uuid",
+        "tenantName": "shared (all banks)"|"Bank A", "purpose": "relevance"|"analysis"|"tailoring",
+        "calls": 12, "inputTokens": 34000, "outputTokens": 5200 }] }
+
+GET /admin/metrics
+  200 { "at": "...",
+        "runs": { "last24h": 40, "failedLast24h": 1 },
+        "deliveries": { "pending": 0, "failedRetrying": 1, "deadLetter": 0, "sentLast24h": 12 },
+        "pipelineModes": { "legacy": 15, "database": 2 } }
+
+
+-------------------------------------------------------------
+14. WEBHOOK (server to server, not for the frontend)
+-------------------------------------------------------------
+
+POST /webhooks/brevo                          [PUBLIC] + secret
+  Called by Brevo. Header x-webhook-secret or ?token= must equal BREVO_WEBHOOK_SECRET.
+
+
+-------------------------------------------------------------
+15. SCREENS THE FRONTEND NEEDS (suggested map)
+-------------------------------------------------------------
+
+Public:   /signin (bank), /signin/admin (platform), /signin/verify?token=, /invite?token=
+Bank:     dashboard (subscriptions with issues, recent deliveries)
+          directory search + subscribe wizard (entity, audience, language, recipients)
+          subscription detail (recipients, pause/resume, bounced-address warnings)
+          deliveries list + detail (briefing content)
+          archive search (/me/publications)
+          runs list + "Run now" (admins, if viewer.canRun)
+          profile + branding (logo upload, colours, live email preview)
+          keyword rules, regulator requests, data export
+Platform: tenants + users, directory, regulator requests, monitors (+ dry run,
+          pipeline switch), keyword rules, deliveries/dead letters, AI usage,
+          metrics, audit log
+

@@ -6,6 +6,7 @@ import * as os from 'os';
 import * as path from 'path';
 import request from 'supertest';
 import { AppModule } from '../app.module';
+import { AuthService } from '../auth/auth.service';
 import { MagicLinkMailer } from '../auth/magic-link.mailer';
 import { resetAppConfig } from '../config/app.config';
 import { Db } from '../db/database';
@@ -34,7 +35,9 @@ describeIfDb('Tenant administration (needs TEST_DATABASE_URL)', () => {
   const env = { ...process.env };
 
   const api = () => request(app.getHttpServer());
-  const as = (r: request.Test) => r.set('x-api-token', TOKEN).set('x-actor', 'owner@platform.example');
+  let adminCookie = '';
+  /** As the signed-in platform admin owner@platform.example. */
+  const as = (r: request.Test) => r.set('x-api-token', TOKEN).set('Cookie', adminCookie);
 
   const onboard = (overrides: Record<string, unknown> = {}) =>
     as(api().post('/admin/tenants')).send({
@@ -53,6 +56,8 @@ describeIfDb('Tenant administration (needs TEST_DATABASE_URL)', () => {
     process.env.STATE_DIR = dir;
     process.env.WEB_APP_URL = 'http://web.test';
     process.env.JWT_SECRET = SECRET;
+    process.env.PLATFORM_ADMIN_EMAILS = 'owner@platform.example';
+    process.env.AUTH_RATE_LIMIT_PER_MINUTE = '1000';
     resetAppConfig();
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(MagicLinkMailer)
@@ -60,6 +65,7 @@ describeIfDb('Tenant administration (needs TEST_DATABASE_URL)', () => {
       .compile();
     app = moduleRef.createNestApplication({ logger: false });
     await app.init();
+    adminCookie = `rm_session=${(await app.get(AuthService).issueSession('owner@platform.example', 'platform', null)).token}`;
   });
 
   beforeEach(async () => {
@@ -77,6 +83,18 @@ describeIfDb('Tenant administration (needs TEST_DATABASE_URL)', () => {
 
   it('needs the API token', async () => {
     await api().get('/admin/tenants').expect(401);
+  });
+
+  it('needs a platform-admin session, not just the API token', async () => {
+    await api().get('/admin/tenants').set('x-api-token', TOKEN).expect(401);
+    await api().get('/admin/audit').set('x-api-token', TOKEN).set('x-actor', 'owner@platform.example').expect(401);
+  });
+
+  it('records the signed-in admin as the actor, ignoring any x-actor header', async () => {
+    await onboard().set('x-actor', 'someone-else@evil.example').expect(201);
+    const audit = await as(api().get('/admin/audit')).expect(200);
+    const actors = new Set(audit.body.map((a: { actor: string }) => a.actor));
+    expect(actors).toEqual(new Set(['owner@platform.example']));
   });
 
   it('provisions a tenant with an invited admin, emails the invitation, and audits it', async () => {
@@ -106,7 +124,7 @@ describeIfDb('Tenant administration (needs TEST_DATABASE_URL)', () => {
     await onboard({ adminEmail: 'not-an-email' }).expect(400);
     // The organisation profile is the tenant admin's job, not the platform admin's.
     await onboard({ legalName: 'Acme Holdings Plc' }).expect(400);
-    await as(api().post('/admin/tenants')).set('x-actor', '').send({}).expect(400);
+    await as(api().post('/admin/tenants')).send({}).expect(400);
   });
 
   it('rejects a duplicate slug', async () => {
@@ -205,6 +223,14 @@ describeIfDb('Tenant administration (needs TEST_DATABASE_URL)', () => {
     await as(api().patch(`/admin/tenants/${t.id}/users/${adminId}`)).send({ role: 'viewer' }).expect(409);
     await as(api().delete(`/admin/tenants/${t.id}/users/${adminId}`)).expect(409);
 
+    // Only regulators in the directory can be assigned; the wiped database has none.
+    await db.regulator.createMany({
+      data: [
+        { key: 'uk', name: 'Bank of England', category: 'central_bank' },
+        { key: 'zambia', name: 'Bank of Zambia', category: 'central_bank' },
+      ],
+    });
+    await as(api().put(`/admin/tenants/${t.id}/regulators`)).send({ regulators: ['uk', 'nowhere'] }).expect(400);
     res = await as(api().put(`/admin/tenants/${t.id}/regulators`)).send({ regulators: ['uk', 'uk', 'zambia'] }).expect(200);
     expect(res.body.regulators).toEqual(['uk', 'zambia']);
 

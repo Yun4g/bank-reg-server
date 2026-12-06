@@ -7,6 +7,7 @@
     "src/test-utils/**"
   ],
   "compilerOptions": {
-    "incremental": false
+    "incremental": false,
+    "types": ["node", "multer"]
   }
 }

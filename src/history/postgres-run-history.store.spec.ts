@@ -45,5 +45,5 @@ describeIfDb('PostgresRunHistoryStore (needs TEST_DATABASE_URL)', () => {
     expect(listed[0].id).toBe(runs[runs.length - 1].id);
     expect(await store.get(runs[2].id)).toBeNull();
     expect(await store.get(runs[3].id)).not.toBeNull();
-  }, 120_000);
+  }, 15 * 60_000); // 503 sequential transactions: slow against a remote database
 });

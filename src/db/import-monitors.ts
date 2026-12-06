@@ -28,7 +28,17 @@ export function workflowCron(key: string, dir = path.resolve(process.cwd(), '.gi
   return m ? m[1].trim() : null;
 }
 
-const json = (v: unknown) => JSON.stringify(v);
+/**
+ * Order-independent JSON for comparisons. Postgres jsonb does not keep key order
+ * (it stores shorter keys first), so a plain JSON.stringify of a stored value never
+ * matches the freshly built one and every re-import looked like a change.
+ */
+const json = (v: unknown): string =>
+  JSON.stringify(v, (_k, val: unknown) =>
+    val && typeof val === 'object' && !Array.isArray(val)
+      ? Object.fromEntries(Object.entries(val as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : val,
+  );
 
 export async function importMonitors(
   db: Db,
