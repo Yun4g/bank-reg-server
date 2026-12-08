@@ -224,6 +224,13 @@ describeIfDb('Tenant administration (needs TEST_DATABASE_URL)', () => {
     await as(api().delete(`/admin/tenants/${t.id}/users/${adminId}`)).expect(409);
 
     // Only regulators in the directory can be assigned; the wiped database has none.
+    await db.country.createMany({
+      data: [
+        { iso2: 'GB', iso3: 'GBR', name: 'United Kingdom' },
+        { iso2: 'ZM', iso3: 'ZMB', name: 'Zambia' },
+      ],
+      skipDuplicates: true,
+    });
     await db.regulator.createMany({
       data: [
         { key: 'uk', name: 'Bank of England', category: 'central_bank', countryIso2: 'GB' },
