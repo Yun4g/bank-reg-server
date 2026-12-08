@@ -15,7 +15,7 @@ export class RunLockService {
 
   constructor(@Inject(DB) private readonly db: Db | null) {}
 
-  /** Takes the lease if it is free or expired. Returns a release function, or null when held elsewhere. */
+
   async acquire(key: string, ttlMs = LOCK_TTL_MS): Promise<(() => Promise<void>) | null> {
     if (this.local.has(key)) return null;
     if (!this.db) {

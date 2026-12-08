@@ -11,6 +11,9 @@ seen_*.json
 # Local secrets
 .env
 
+# Personal notes (not for the repo)
+TESTING_GUIDE.md
+
 # IDE / OS
 .vscode/
 .DS_Store

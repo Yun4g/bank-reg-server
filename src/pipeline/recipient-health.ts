@@ -44,13 +44,9 @@ export class RecipientHealthService {
   constructor(
     @Inject(DB) private readonly db: Db,
     @Optional() private readonly email?: EmailService,
-  ) {}
+  ) { }
 
-  /**
-   * Marks every recipient row with this address invalid, in every bank, and tells
-   * each affected bank's admins. Returns how many rows changed. Idempotent:
-   * already-invalid rows are left as they are and nobody is told twice.
-   */
+
   async markInvalid(address: string, reason: string): Promise<number> {
     const email = address.trim().toLowerCase();
     const rows = await this.db.subscriptionRecipient.findMany({
@@ -106,24 +102,28 @@ export class RecipientHealthService {
   }
 }
 
-/**
- * Brevo transactional webhook (Phase 11). Configure in Brevo with the URL
- * https://<api>/webhooks/brevo and a header `x-webhook-secret: <BREVO_WEBHOOK_SECRET>`
- * (or `?token=<secret>` if custom headers are not available), events: hard bounce,
- * invalid email, blocked, spam, unsubscribed. Refused when no secret is configured.
- */
 
 @Controller('webhooks')
 export class BrevoWebhookController {
-  constructor(private readonly health: RecipientHealthService) {}
+  constructor(private readonly health: RecipientHealthService) { }
 
   @Post('brevo')
   @Public()
   @HttpCode(200)
-  async brevo(@Body() body: unknown, @Headers('x-webhook-secret') header?: string, @Query('token') token?: string) {
-    const secret = process.env.BREVO_WEBHOOK_SECRET ?? '';
-    if (!secret) throw new ServiceUnavailableException('Webhook not configured');
-    if (!secretMatches(secret, header) && !secretMatches(secret, token)) throw new UnauthorizedException();
+  async brevo(@Body() body: unknown, @Headers('authorization') auth?: string, @Query('token') token?: string) {
+    const secret = process.env.BREVO_WEBHOOK_TOKEN ?? '';
+
+    if (!secret) {
+      throw new ServiceUnavailableException(
+        'Webhook not configured',
+      );
+    }
+
+    const expected = `Bearer ${secret}`;
+
+    if (!auth || !secretMatches(expected, auth)) {
+      throw new UnauthorizedException();
+    }
     let changed = 0;
     let ignored = 0;
     for (const raw of Array.isArray(body) ? body : [body]) {
@@ -141,7 +141,7 @@ export class BrevoWebhookController {
 
 @Controller()
 export class RecipientRevalidateController {
-  constructor(private readonly health: RecipientHealthService) {}
+  constructor(private readonly health: RecipientHealthService) { }
 
   @Post('admin/recipients/:id/revalidate')
   @RequireSession('platform-admin')

@@ -21,22 +21,14 @@ export interface RunOptions {
   triggeredByTenantId?: string | null;
 }
 
-/** What POST /monitor/:key/run returns. The legacy fields stay so existing callers keep working. */
+
 export interface PipelineRunResult extends RunResult {
   pipeline: PipelineMode;
   deliveriesCount: number;
   deliveries: Array<Pick<PlannedDelivery, 'tenantName' | 'entityName' | 'reviewMode' | 'titles'> & { status: string }>;
 }
 
-/**
- * Entry point for every run (API, CLI, scheduler). Chooses the pipeline from
- * regulator_monitors.pipeline_mode and holds the regulator's run lock:
- *
- *   legacy    the single-bank MonitorService (seen_<key>.json, env-var recipients)
- *   shadow    legacy sends; the database path records publications and decisions,
- *             sends nothing, and writes a comparison report (cut-over step M3)
- *   database  Stage A (ProcessingService) then Stage B (DeliveryService)
- */
+
 @Injectable()
 export class PipelineService {
   private readonly log = new Logger('Pipeline');
@@ -111,7 +103,7 @@ export class PipelineService {
     };
   }
 
-  /** Writes the run row, then links this run's publications and deliveries to it. */
+
   private async record(
     key: string,
     runId: string,
@@ -180,11 +172,7 @@ export class PipelineService {
     return result;
   }
 
-  /**
-   * Shadow run (cut-over step M3): the legacy pipeline has just sent. Run the database
-   * path without sending and write what it WOULD have done next to what legacy did.
-   * Never throws: a shadow failure must not affect the real run.
-   */
+
   private async shadow(key: string, legacy: RunResult): Promise<void> {
     try {
       const reg = (await this.configs.get(key))!;
