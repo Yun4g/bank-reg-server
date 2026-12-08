@@ -22,6 +22,9 @@ describeIfDb('PostgresRunHistoryStore (needs TEST_DATABASE_URL)', () => {
       routing: { to: 'review@example.com', cc: '' },
       testMode: true,
       triggeredBy: 'ada@example.com',
+      deliveriesCount: 0,
+      trigger: 'schedule',
+      triggeredByTenantId: null,
     });
     await store.append(run);
     expect(await store.get(run.id)).toEqual(run);

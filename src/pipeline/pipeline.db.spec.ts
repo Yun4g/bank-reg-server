@@ -1,3 +1,4 @@
+import { resetAppConfig } from '../config/app.config';
 import { REGULATORS } from '../config/regulators.config';
 import { Db } from '../db/database';
 import { importMonitors } from '../db/import-monitors';
@@ -90,7 +91,12 @@ describeIfDb('Tenant-aware pipeline (needs TEST_DATABASE_URL)', () => {
     return { tenant: t, sub };
   };
 
+  // CI runs with TEST_MODE=true, which redirects every send; these checks need real routing.
+  const testModeBefore = process.env.TEST_MODE;
+
   beforeAll(async () => {
+    process.env.TEST_MODE = 'false';
+    resetAppConfig();
     db = await openTestDb();
     await wipe(db);
     await importDataset(db, loadDataset());
@@ -109,6 +115,9 @@ describeIfDb('Tenant-aware pipeline (needs TEST_DATABASE_URL)', () => {
   });
 
   afterAll(async () => {
+    if (testModeBefore === undefined) delete process.env.TEST_MODE;
+    else process.env.TEST_MODE = testModeBefore;
+    resetAppConfig();
     await db?.$disconnect();
   });
 

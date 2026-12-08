@@ -226,8 +226,8 @@ describeIfDb('Tenant administration (needs TEST_DATABASE_URL)', () => {
     // Only regulators in the directory can be assigned; the wiped database has none.
     await db.regulator.createMany({
       data: [
-        { key: 'uk', name: 'Bank of England', category: 'central_bank' },
-        { key: 'zambia', name: 'Bank of Zambia', category: 'central_bank' },
+        { key: 'uk', name: 'Bank of England', category: 'central_bank', countryIso2: 'GB' },
+        { key: 'zambia', name: 'Bank of Zambia', category: 'central_bank', countryIso2: 'ZM' },
       ],
     });
     await as(api().put(`/admin/tenants/${t.id}/regulators`)).send({ regulators: ['uk', 'nowhere'] }).expect(400);

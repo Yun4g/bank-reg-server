@@ -75,6 +75,8 @@ describe('HTTP API', () => {
     process.env.STATE_DIR = dir;
     process.env.MONITOR_API_TOKEN = TOKEN;
     process.env.RUN_RATE_LIMIT_PER_MINUTE = '1000';
+    // CI runs with TEST_MODE=true; these assertions describe the normal (live) mode.
+    process.env.TEST_MODE = 'false';
     delete process.env.DATABASE_URL;
     resetAppConfig();
     fs.writeFileSync(path.join(dir, 'seen_ghana.json'), JSON.stringify(['a', 'b', 'c']));
