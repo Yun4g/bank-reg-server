@@ -2,7 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
 import { Db } from '../db/database';
 import { describeIfDb, openTestDb } from '../test-utils/db';
-import { describe, expect, it, jest } from '@jest/globals';
+import { describe, expect, it } from '@jest/globals';
 import { isLogoImage, TenantBrandingService } from './tenant-branding.service';
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
