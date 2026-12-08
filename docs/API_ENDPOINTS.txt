@@ -552,7 +552,7 @@ GET /admin/metrics
 -------------------------------------------------------------
 
 POST /webhooks/brevo                          [PUBLIC] + secret
-  Called by Brevo. Header x-webhook-secret or ?token= must equal BREVO_WEBHOOK_SECRET.
+  Called by Brevo (Token auth). Header "Authorization: Bearer <BREVO_WEBHOOK_TOKEN>".
 
 
 -------------------------------------------------------------

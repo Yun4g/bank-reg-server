@@ -67,7 +67,7 @@ Bodies are JSON and validated: invalid input returns 400 with the reasons.
 
 | | Route |
 |---|---|
-| POST | `/webhooks/brevo` (**public**; header `x-webhook-secret` or `?token=`). 503 if not configured, 401 if the secret is wrong |
+| POST | `/webhooks/brevo` (**public**; header `Authorization: Bearer <BREVO_WEBHOOK_TOKEN>`). 503 if not configured, 401 if the secret is wrong |
 
 ## Errors
 

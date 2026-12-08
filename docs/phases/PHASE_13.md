@@ -32,7 +32,7 @@ This phase is mostly people's work. The backend parts are done, and the document
 - [ ] The four new migrations are applied in production
 - [ ] `TEST_DATABASE_URL` suites pass, and CI is green
 - [ ] `SCHEDULER_ENABLED=true` on exactly one worker
-- [ ] `BREVO_WEBHOOK_SECRET` is set and the Brevo webhook is configured
+- [ ] `BREVO_WEBHOOK_TOKEN` is set and the Brevo webhook is configured
 - [ ] `PLATFORM_ADMIN_EMAILS` reaches people who read alerts
 - [ ] The web app forwards `x-client-ip`
 - [ ] Retention purge is scheduled

@@ -10,9 +10,9 @@ recipients at send time.
 
 **Brevo webhook** in `src/pipeline/recipient-health.ts`:
 
-- `POST /webhooks/brevo`. It is public (no API token), because Brevo calls it, and it is authenticated by a shared secret:
-  header `x-webhook-secret: <BREVO_WEBHOOK_SECRET>`, or `?token=<secret>` when a header
-  can't be set. The comparison is constant-time. With no secret configured it answers **503**, never accept.
+- `POST /webhooks/brevo`. It is public (no API token), because Brevo calls it, and it is authenticated by Brevo's
+  Token authentication: header `Authorization: Bearer <BREVO_WEBHOOK_TOKEN>`. The comparison is constant-time.
+  With no token configured it answers **503**, never accept.
 - Events that invalidate an address: `hard_bounce`, `invalid_email`, `blocked`, `spam`,
   `unsubscribed`. Soft bounces and every other event are ignored. A batch (array) is accepted.
 - The address is marked invalid on every subscription, in every bank, that uses it.
@@ -36,8 +36,8 @@ with per-bank notices, idempotence, soft bounces ignored, a wrong or missing sec
 
 ## To configure (a person)
 
-1. Set `BREVO_WEBHOOK_SECRET` to a long random value.
-2. In Brevo, go to Transactional, then Settings, then Webhook. Set the URL to `https://<api>/webhooks/brevo`, add the
-   header (or `?token=`), and choose the events listed above.
+1. Set `BREVO_WEBHOOK_TOKEN` to a long random value.
+2. In Brevo, go to Transactional, then Settings, then Webhook. Set the URL to `https://<api>/webhooks/brevo`,
+   choose **Token** authentication with the same value, and choose the events listed above.
 3. Bounces of mail sent through the **Power Automate** channel are not reported to
    this webhook. Use the Brevo channel to get recipient health.

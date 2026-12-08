@@ -11,7 +11,6 @@ import {
   Optional,
   Param,
   Post,
-  Query,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -110,7 +109,7 @@ export class BrevoWebhookController {
   @Post('brevo')
   @Public()
   @HttpCode(200)
-  async brevo(@Body() body: unknown, @Headers('authorization') auth?: string, @Query('token') token?: string) {
+  async brevo(@Body() body: unknown, @Headers('authorization') auth?: string) {
     const secret = process.env.BREVO_WEBHOOK_TOKEN ?? '';
 
     if (!secret) {

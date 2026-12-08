@@ -45,27 +45,27 @@ describe('Recipient health (Phase 11)', () => {
     ]);
     const mails: Array<{ to: string[] }> = [];
     const svc = new RecipientHealthService(f.db as never, { sendMessage: async (m: { to: string[] }) => void mails.push(m) } as never);
-    process.env.BREVO_WEBHOOK_SECRET = 'hook-secret';
+    process.env.BREVO_WEBHOOK_TOKEN = 'hook-secret';
     const ctl = new BrevoWebhookController(svc);
 
-    const res = await ctl.brevo([{ event: 'hard_bounce', email: 'Gone@X.test' }, { event: 'delivered', email: 'ok@x.test' }], 'hook-secret');
+    const res = await ctl.brevo([{ event: 'hard_bounce', email: 'Gone@X.test' }, { event: 'delivered', email: 'ok@x.test' }], 'Bearer hook-secret');
     expect(res).toEqual({ changed: 2, ignored: 1 });
     expect(f.recipients.filter((r) => r.invalidAt).map((r) => r.id)).toEqual(['1', '2']);
     expect(mails.map((m) => m.to)).toEqual([['admin@bank-a.test'], ['admin@bank-b.test']]);
 
     // A repeat event changes nothing and tells nobody again.
-    expect(await ctl.brevo({ event: 'hard_bounce', email: 'gone@x.test' }, undefined, 'hook-secret')).toEqual({ changed: 0, ignored: 0 });
+    expect(await ctl.brevo({ event: 'hard_bounce', email: 'gone@x.test' }, 'Bearer hook-secret')).toEqual({ changed: 0, ignored: 0 });
     expect(mails).toHaveLength(2);
   });
 
   it('ignores soft bounces and refuses a wrong or missing secret', async () => {
     const f = fakeDb([{ id: '1', email: 'a@x.test', tenantId: 't', invalidAt: null }]);
     const ctl = new BrevoWebhookController(new RecipientHealthService(f.db as never));
-    process.env.BREVO_WEBHOOK_SECRET = 'hook-secret';
-    expect(await ctl.brevo({ event: 'soft_bounce', email: 'a@x.test' }, 'hook-secret')).toEqual({ changed: 0, ignored: 1 });
-    await expect(ctl.brevo({ event: 'hard_bounce', email: 'a@x.test' }, 'wrong')).rejects.toThrow();
-    delete process.env.BREVO_WEBHOOK_SECRET;
-    await expect(ctl.brevo({ event: 'hard_bounce', email: 'a@x.test' }, 'hook-secret')).rejects.toThrow('not configured');
+    process.env.BREVO_WEBHOOK_TOKEN = 'hook-secret';
+    expect(await ctl.brevo({ event: 'soft_bounce', email: 'a@x.test' }, 'Bearer hook-secret')).toEqual({ changed: 0, ignored: 1 });
+    await expect(ctl.brevo({ event: 'hard_bounce', email: 'a@x.test' }, 'Bearer wrong')).rejects.toThrow();
+    delete process.env.BREVO_WEBHOOK_TOKEN;
+    await expect(ctl.brevo({ event: 'hard_bounce', email: 'a@x.test' }, 'Bearer hook-secret')).rejects.toThrow('not configured');
     expect(f.recipients[0].invalidAt).toBeNull();
   });
 });
