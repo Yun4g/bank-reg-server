@@ -19,7 +19,6 @@ export class AuthController {
     return { ok: true };
   }
 
-  /** Uses a sign-in link once and sets the HttpOnly session cookie. */
   @Post('verify')
   @HttpCode(200)
   async verify(@Body() body: unknown, @Res({ passthrough: true }) res: Response): Promise<VerifyResult> {
@@ -33,7 +32,6 @@ export class AuthController {
     return this.auth.session(readSessionCookie(req));
   }
 
-  /** Clears the cookie. The JWT is not stored, so there is nothing else to delete. */
   @Post('logout')
   @HttpCode(204)
   logout(@Res({ passthrough: true }) res: Response): void {

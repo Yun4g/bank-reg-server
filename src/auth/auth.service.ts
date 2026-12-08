@@ -53,6 +53,18 @@ export class AuthService {
     const cfg = authConfig();
     const now = Date.now();
 
+    const  existingEmail = email.trim().toLowerCase();
+
+    const checkUser = await this.db.tenantUser.findFirst({
+      where: { email: existingEmail, status: 'active', tenant: { status: 'active' } },
+      select: { email: true },
+    });
+
+    if (!checkUser && kind === 'tenant') {
+        throw new UnauthorizedException(`No active user with email ${existingEmail} for tenant login.`);
+    }
+       
+
     if (this.rateLimited(email, now)) {
       this.log.warn(`Too many sign-in links requested for ${email}; not sending another yet.`);
       return;
@@ -89,13 +101,13 @@ export class AuthService {
     }
   }
 
-  /** Uses a magic link once and returns a signed session for the cookie. */
+
   async verify(token: string): Promise<IssuedSession> {
     const { claims: c, expiresAt } = await this.tokens.verify<MagicLinkClaims>('magic-link', token, LINK_INVALID);
     const validKind = c.kind === 'platform' ? c.tid === null : c.kind === 'tenant' && typeof c.tid === 'string';
     if (typeof c.sub !== 'string' || typeof c.jti !== 'string' || !validKind) throw new UnauthorizedException(LINK_INVALID);
 
-    // Single use: the primary key on jti lets exactly one request record it.
+  
     await this.db.consumedToken.deleteMany({ where: { expiresAt: { lt: new Date() } } });
     try {
       await this.db.consumedToken.create({ data: { jti: c.jti, expiresAt } });
@@ -104,7 +116,7 @@ export class AuthService {
       throw e;
     }
 
-    // Access may have changed since the link was sent.
+
     const access = await this.resolve(c.sub, c.kind, c.tid);
     if (access.status !== 'ok') throw new UnauthorizedException(LINK_INVALID);
 

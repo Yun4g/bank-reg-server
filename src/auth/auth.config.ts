@@ -7,9 +7,7 @@ export interface AuthConfig {
   invitationTtlMs: number;
    magicLinkTtlMs: number;
   jwtSecret: string;
-  /** Secure flag on the session cookie. Turn off only for plain-http local development. */
   cookieSecure: boolean;
-  /** Optional Domain on the session cookie, e.g. ".example.com" to share it with a subdomain. */
   cookieDomain: string;
   maxLinksPer15Min: number;
 }
