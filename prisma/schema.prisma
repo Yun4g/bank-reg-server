@@ -710,10 +710,7 @@ model AuditLog {
   @@index([createdAt(sort: Desc)], map: "audit_log_created")
   @@map("audit_log")
 }
-/// Magic sign-in links are signed JWTs and are not stored. To make each link
-/// work once, its random `jti` is recorded here when it is used; a second use
-/// finds the row and is refused. Rows are useless without the signed JWT and
-/// are deleted once the link would have expired anyway.
+
 model ConsumedToken {
   jti       String   @id
   expiresAt DateTime @map("expires_at") @db.Timestamptz(6)

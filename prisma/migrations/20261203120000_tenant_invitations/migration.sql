@@ -24,10 +24,13 @@ ALTER TABLE "tenant_users" ALTER COLUMN "status" SET DEFAULT 'invited';
 DROP TABLE IF EXISTS "sessions";
 DROP TABLE IF EXISTS "login_tokens";
 
-CREATE TABLE "consumed_tokens" (
-  "jti"        TEXT NOT NULL,
-  "expires_at" TIMESTAMPTZ(6) NOT NULL,
-  "used_at"    TIMESTAMPTZ(6) NOT NULL DEFAULT now(),
-  CONSTRAINT "consumed_tokens_pkey" PRIMARY KEY ("jti")
+CREATE TABLE IF NOT EXISTS "consumed_tokens" (
+    "jti" TEXT NOT NULL,
+    "expires_at" TIMESTAMPTZ(6) NOT NULL,
+    "used_at" TIMESTAMPTZ(6) NOT NULL DEFAULT now(),
+
+    CONSTRAINT "consumed_tokens_pkey" PRIMARY KEY ("jti")
 );
-CREATE INDEX "consumed_tokens_expires" ON "consumed_tokens" ("expires_at");
+
+CREATE INDEX IF NOT EXISTS "consumed_tokens_expires"
+ON "consumed_tokens" ("expires_at");

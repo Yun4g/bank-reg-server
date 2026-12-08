@@ -33,7 +33,6 @@ export class AuthService {
     this.requests.clear();
   }
 
-  /** True when this email has asked for too many links recently. Records this request otherwise. */
   private rateLimited(email: string, now: number): boolean {
     const recent = (this.requests.get(email) ?? []).filter((t) => t > now - RATE_WINDOW_MS);
     if (recent.length >= authConfig().maxLinksPer15Min) {
@@ -71,6 +70,7 @@ export class AuthService {
     }
 
     let targets: Array<{ tenantId: string | null; label: string }>;
+
     if (kind === 'platform') {
       targets = cfg.platformAdmins.includes(email) ? [{ tenantId: null, label: 'Platform administration' }] : [];
     } else {
@@ -79,6 +79,7 @@ export class AuthService {
         select: { tenant: { select: { id: true, name: true } } },
         orderBy: { tenant: { name: 'asc' } },
       });
+
       targets = memberships.map((m) => ({ tenantId: m.tenant.id, label: m.tenant.name }));
     }
     if (!targets.length) {
@@ -90,6 +91,7 @@ export class AuthService {
     for (const t of targets) {
       const { token } = await this.tokens.signMagicLink({ sub: email, kind, tid: t.tenantId });
       const params = new URLSearchParams({ token });
+   
       if (kind === 'platform') params.set('as', 'admin');
       links.push({ url: `${cfg.webAppUrl}/signin/verify?${params.toString()}`, label: t.label });
     }

@@ -1,5 +1,4 @@
-// Load .env first, so every DB suite sees TEST_DATABASE_URL the same way
-// (to skip them: TEST_DATABASE_URL= npx jest).
+
 import 'dotenv/config';
 import { createDb, Db } from '../db/database';
 import { migrateToLatest } from '../db/migrate-runner';
@@ -11,10 +10,12 @@ export const describeIfDb = TEST_DATABASE_URL ? describe : describe.skip;
 
 export function assertSeparateTestDatabase(testUrl: string, appUrl: string | undefined): void {
   if (!appUrl) return;
+  
   const id = (u: string) => {
     const x = new URL(u);
     return `${x.hostname.toLowerCase()}:${x.port || '5432'}${x.pathname}`;
   };
+
   if (id(testUrl) === id(appUrl)) {
     throw new Error(
       'TEST_DATABASE_URL points at the same database as DATABASE_URL. The integration tests wipe the database, ' +

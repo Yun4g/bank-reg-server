@@ -13,7 +13,7 @@ import { LinkForEmail, MagicLinkMailer } from './magic-link.mailer';
 
 const TOKEN = 'auth-test-token-0123456789abcdef012345';
 
-/** Captures links instead of emailing them. */
+
 class FakeMailer {
   sent: Array<{ to: string; links: LinkForEmail[] }> = [];
   async send(to: string, links: LinkForEmail[]) {
