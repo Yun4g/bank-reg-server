@@ -32,6 +32,7 @@ export const listingSettingsSchema = z.strictObject({
   listingBlockPattern: pattern.optional(),
   listingBlockTitlePattern: pattern.optional(),
   listingBlockDatePattern: pattern.optional(),
+  listingBlockDateFormat: z.enum(['dmy', 'mdy']).optional(),
   listingBlockSubjectPattern: pattern.optional(),
 });
 

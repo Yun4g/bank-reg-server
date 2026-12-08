@@ -4,7 +4,7 @@ import { RegulatorConfig } from '../../config/regulator.types';
 import { HttpClientService } from '../../common/http-client.service';
 import { errMsg, extractTag, findAll, parseRssDate, unescapeHtml } from '../../common/text.utils';
 import { MonitorItem } from '../item.types';
-import { makeItem } from './make-item';
+import { absoluteLink, makeItem } from './make-item';
 
 /** RSS feeds (port of fetch_from_feed). */
 @Injectable()
@@ -38,7 +38,7 @@ export class FeedFetcher {
     const items: MonitorItem[] = [];
     for (const [block] of findAll(String.raw`<item\b[^>]*>(.*?)</item>`, text)) {
       const title = unescapeHtml(extractTag(block, 'title'));
-      const link = unescapeHtml(extractTag(block, 'link')).trim();
+      const link = absoluteLink(unescapeHtml(extractTag(block, 'link')).trim(), reg.baseUrl);
       if (!title || !link) continue;
       const date = parseRssDate(extractTag(block, 'pubDate'));
       const cats = findAll(

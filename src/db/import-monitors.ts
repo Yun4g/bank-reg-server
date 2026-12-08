@@ -28,11 +28,7 @@ export function workflowCron(key: string, dir = path.resolve(process.cwd(), '.gi
   return m ? m[1].trim() : null;
 }
 
-/**
- * Order-independent JSON for comparisons. Postgres jsonb does not keep key order
- * (it stores shorter keys first), so a plain JSON.stringify of a stored value never
- * matches the freshly built one and every re-import looked like a change.
- */
+
 const json = (v: unknown): string =>
   JSON.stringify(v, (_k, val: unknown) =>
     val && typeof val === 'object' && !Array.isArray(val)
@@ -73,11 +69,11 @@ export async function importMonitors(
     const existingRules = await db.keywordRule.findMany({
       where: { scope: 'regulator', regulatorKey: key, createdBy: IMPORT_ACTOR },
     });
-    const id = (kind: string, keyword: string) => `${kind}\u0000${keyword}`;
-    const wanted = new Set(keywords.map((k) => id(k.kind, k.keyword)));
-    const have = new Set(existingRules.filter((r) => r.effect === 'add').map((r) => id(r.kind, r.keyword)));
-    const toDelete = existingRules.filter((r) => r.effect !== 'add' || !wanted.has(id(r.kind, r.keyword)));
-    const toCreate = keywords.filter((k) => !have.has(id(k.kind, k.keyword)));
+    const id = (kind: string, keyword: string, match: string) => `${kind}\u0000${keyword}\u0000${match}`;
+    const wanted = new Set(keywords.map((k) => id(k.kind, k.keyword, k.match)));
+    const have = new Set(existingRules.filter((r) => r.effect === 'add').map((r) => id(r.kind, r.keyword, r.match)));
+    const toDelete = existingRules.filter((r) => r.effect !== 'add' || !wanted.has(id(r.kind, r.keyword, r.match)));
+    const toCreate = keywords.filter((k) => !have.has(id(k.kind, k.keyword, k.match)));
 
     const data = { ...settings, source: source as Prisma.InputJsonValue, updatedBy: IMPORT_ACTOR };
     const monitorChanged =
@@ -107,7 +103,7 @@ export async function importMonitors(
             kind: k.kind,
             effect: 'add' as const,
             keyword: k.keyword,
-            match: 'contains' as const,
+            match: k.match,
             createdBy: IMPORT_ACTOR,
           })),
         });
@@ -120,7 +116,8 @@ export async function importMonitors(
           details: { regulatorKey: key, rulesCreated: toCreate.length, rulesDeleted: toDelete.length },
         },
       });
-    });
+    
+    }, { timeout: 60_000, maxWait: 20_000 });
   }
   return stats;
 }

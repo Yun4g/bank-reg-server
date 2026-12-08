@@ -18,6 +18,8 @@ export interface ListingSettings {
   listingBlockPattern?: string;
   listingBlockTitlePattern?: string;
   listingBlockDatePattern?: string;
+  /** Numeric block dates: 'dmy' (default, 11-08-2026) or 'mdy' (NFIU's 12/17/2024). Month names are always understood. */
+  listingBlockDateFormat?: 'dmy' | 'mdy';
   listingBlockSubjectPattern?: string;
 }
 

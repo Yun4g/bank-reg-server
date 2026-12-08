@@ -1,0 +1,231 @@
+What the explanation is saying is that your platform already knows about 469 regulators, but it doesn't automatically know how to monitor all 469 websites. Each regulator needs its own monitoring configuration before the system can collect publications, identify relevant regulatory documents, and generate briefings.
+
+Let's break it down using CBN as an example.
+1. First, understand what a monitor is
+Imagine you want your platform to monitor the Central Bank of Nigeria (CBN).
+
+You need to teach the system four things:
+1. Where should it look? Which CBN pages contain circulars, guidelines, directives, and press releases?
+2. What should it look for? Which keywords indicate important regulatory publications?
+3. What should it ignore? Which publications are irrelevant, such as job adverts or procurement notices?
+4. When should it check? Every hour, every day, or according to another schedule?
+These instructions together are called a monitor configuration.
+
+Think of it as giving your system a set of instructions:
+Visit the CBN publications page every morning. Find new circulars and guidelines. Ignore job adverts and unrelated announcements. Send relevant publications for classification and briefing.
+
+Without these instructions, your platform knows CBN exists, but it doesn't know how to monitor CBN.
+2. Where is the configuration stored?
+Your system separates the information into database tables.
+Database location	What it stores
+regulators	Regulator identity, name, country, monitoring status
+regulator_monitors	Website sources, fetching configuration, schedule and other settings
+keyword_rules	Keywords used to identify relevant publications
+Let's understand each one.
+A. regulators
+This is your regulator catalogue.
+
+For example:
+id	name	country	monitoring_status
+1	Central Bank of Nigeria	Nigeria	not_configured
+2	Bank of Ghana	Ghana	ready
+3	Central Bank of Kenya	Kenya	ready
+The monitoring_status tells the platform whether a regulator has been configured and is ready for monitoring.
+
+Possible states in the workflow described are:
+- not_configured — no monitor has been configured.
+- configured — a monitor configuration has been saved.
+- testing — the monitor is undergoing testing.
+- ready — monitoring is approved for use by banks.
+B. regulator_monitors
+This is where the actual monitoring instructions are stored.
+
+For example, CBN might have a configuration resembling:
+{
+  "source": {
+    "type": "html",
+    "url": "https://www.cbn.gov.ng/",
+    "listingUrl": "https://www.cbn.gov.ng/..."
+  },
+  "settings": {
+    "schedule": "0 */6 * * *",
+    "lookbackDays": 7,
+    "silentFirstRun": true
+  }
+}
+This is an illustrative example, not a verified CBN configuration.
+
+The actual structure must match the DTO and source types your backend supports.
+C. keyword_rules
+This table contains the words and phrases used to determine whether a publication is relevant.
+
+For CBN, examples might include:
+- Monetary policy
+- Banking supervision
+- Prudential guidelines
+- Circular
+- Regulatory framework
+- Capital adequacy
+- Financial institutions
+- Foreign exchange regulation
+You can also define words that should cause publications to be ignored.
+3. How does the system find publications?
+The explanation identifies three ways your scraper can collect publications.
+Method 1: RSS feed
+
+Some regulator websites provide an RSS feed containing their latest publications.
+
+Your scraper reads the feed and retrieves publication titles, dates and links.
+
+Example: a regulator's notice feed.
+Method 2: HTML listing page
+
+When there is no RSS feed, your scraper visits a webpage containing publications.
+
+It extracts links from the page and uses a pattern (regex) to identify the relevant publication URLs.
+Method 3: JSON API
+
+Some websites expose publication data through an API.
+
+Instead of extracting links from HTML, your scraper reads structured JSON data.
+The important point: not every regulator website works the same way. One might have RSS, another might only have an HTML page, and another might expose an API.
+
+That's why each regulator may need a different source configuration.
+4. What happens to publications after scraping?
+Finding publications is only the first stage.
+
+Your system also needs to determine whether a publication is relevant.
+
+The explanation describes four classification stages.
+
+Imagine your scraper finds these CBN publications:
+Publication	Expected outcome
+New prudential guidelines for banks	Keep
+CBN recruitment announcement	Exclude
+Treasury bills auction results	Ignore
+New banking circular	Keep
+The system uses keyword rules in this order:
+1. Hard exclude
+   
+   Immediately rejects publications containing unwanted terms.
+   
+   Example: vacancy, recruitment, procurement.
+2. Instrument
+   
+   Identifies publications that are definitely regulatory instruments.
+   
+   Example: circular, directive, guideline.
+3. Noise
+   
+   Rejects irrelevant publications.
+   
+   Example: exchange rate, auction results.
+4. AI classification
+   
+   Publications that remain are sent to the AI classifier to determine whether they are relevant regulatory material.
+Why have both keywords and AI?
+
+Because keywords are fast and predictable, but they cannot understand every publication.
+
+For example, a CBN announcement titled "New requirements for financial institutions" might be important even though the title doesn't contain the word circular.
+
+AI can help interpret that publication.
+5. How do you actually configure CBN?
+The explanation describes three API operations.
+Step 1: Create the monitor
+PUT /admin/monitors/nigeria
+This saves the source and settings for the CBN monitor.
+
+For example, the request might contain:
+{
+  "source": {
+    "..."
+  },
+  "settings": {
+    "..."
+  }
+}
+The exact payload depends on your backend DTO.
+
+After this operation, the regulator's status changes from:
+
+not_configured → configured
+Step 2: Test the monitor
+POST /admin/monitors/nigeria/dry-run
+This is very important.
+
+The system attempts to:
+1. Visit the configured CBN source.
+2. Retrieve publications.
+3. Extract their titles, dates and links.
+4. Apply keyword classification.
+5. Show you the results.
+A dry run allows you to discover mistakes before enabling actual monitoring.
+
+For example:
+- The scraper returns no publications.
+- It extracts unrelated links.
+- The regex doesn't match CBN publication URLs.
+- It identifies irrelevant announcements as regulatory documents.
+You adjust the configuration and run it again.
+
+The explanation also mentions:
+{
+  "useAi": true
+}
+This enables AI classification during the dry run, assuming that option is supported by your endpoint.
+Step 3: Enable monitoring
+Once the monitor works, you change the regulator's status.
+
+First:
+PATCH /admin/directory/regulators/nigeria
+{
+  "monitoringStatus": "testing"
+}
+After observing successful runs and validating the results:
+PATCH /admin/directory/regulators/nigeria
+{
+  "monitoringStatus": "ready"
+}
+Ready
+ CBN is now eligible for bank subscriptions, assuming it is also active and satisfies your subscription access rules.
+6. What happens after CBN becomes ready?
+The intended workflow looks like this:
+CBN website
+
+Circulars, guidelines, press releases
+Scraper / Monitor
+
+Fetches new publications
+Keyword rules + AI classification
+
+Filters and identifies relevant material
+Store publications
+
+Save relevant documents and metadata
+Generate regulatory briefings
+
+Summaries, impact and relevant updates
+Bank users
+
+See relevant CBN updates if subscribed
+One important distinction: setting monitoringStatus to ready does not itself start scraping or generate briefings. Your scheduled monitoring worker must be running, the monitor must be valid, and the downstream publication-processing and briefing pipeline must work.
+7. What I recommend for your architecture
+You currently have 469 regulators. Configuring all of them manually through API requests would become difficult to manage.
+
+I recommend building a Monitor Management section in your platform admin dashboard.
+
+It should have:
+Feature	Purpose
+Regulator catalogue	Select any of the 469 regulators
+Source configuration	Add RSS, HTML listing pages or JSON APIs
+Keyword management	Add include, exclude and noise rules
+Monitor settings	Configure schedules and look-back windows
+Dry-run testing	Test scraping and classification
+Run history	Inspect successful and failed runs
+Monitoring status	Manage configured, testing and ready states
+This would let an administrator configure a regulator without manually writing API requests.
+
+My biggest recommendation: Don't simply set all 469 regulators to ready. Each regulator should pass source validation, scraping tests and classification checks before banks are allowed to subscribe.
+
+The next useful step is to inspect docs/MONITORING_CONFIG.md, regulators.config.ts, and the monitor controller/DTOs together. That will tell us the exact configuration format your existing backend expects, so we can configure CBN correctly rather than guessing at its API payload.

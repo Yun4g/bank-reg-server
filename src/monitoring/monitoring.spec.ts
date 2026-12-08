@@ -43,7 +43,7 @@ describe('monitoring configuration: code file <-> database', () => {
 
   it('keeps meaningful trailing spaces in imported keywords', () => {
     const { keywords } = configToMonitor('uk', REGULATORS.uk);
-    expect(keywords).toContainEqual({ kind: 'require', keyword: 'pra ' });
+    expect(keywords).toContainEqual({ kind: 'require', keyword: 'pra ', match: 'contains' });
   });
 
   it('protects the tuned production lists from platform-wide keywords', () => {

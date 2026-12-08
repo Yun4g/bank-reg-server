@@ -20,6 +20,31 @@ import { MonitorItem } from '../item.types';
 import { makeItem } from './make-item';
 
 /**
+ * A date shown on a listing. Numeric dates are day first unless the regulator says
+ * otherwise (11-08-2026; NFIU writes 12/17/2024). Month names are also understood,
+ * either way round: "2 October 2026" or "October 2, 2026" (NDIC).
+ */
+export function parseBlockDate(text: string, order: 'dmy' | 'mdy' = 'dmy'): Date | null {
+  const n = /(\d{1,2})[-/.](\d{1,2})[-/.](20\d{2})/.exec(text);
+  if (n) {
+    const [a, b] = [Number(n[1]), Number(n[2])];
+    return order === 'mdy' ? naiveDate(Number(n[3]), a, b) : naiveDate(Number(n[3]), b, a);
+  }
+  const months = '(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\.?';
+  const dayFirst = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+${months}\\s*,?\\s+(20\\d{2})\\b`, 'i').exec(text);
+  if (dayFirst) {
+    const mo = monthFromAbbrev(dayFirst[2]);
+    return mo ? naiveDate(Number(dayFirst[3]), mo, Number(dayFirst[1])) : null;
+  }
+  const monthFirst = new RegExp(`\\b${months}\\s+(\\d{1,2})(?:st|nd|rd|th)?\\s*,?\\s+(20\\d{2})\\b`, 'i').exec(text);
+  if (monthFirst) {
+    const mo = monthFromAbbrev(monthFirst[1]);
+    return mo ? naiveDate(Number(monthFirst[3]), mo, Number(monthFirst[2])) : null;
+  }
+  return null;
+}
+
+/**
  * Scrapes a regulator's HTML listing page (port of fetch_from_listing).
  *
  * Four modes, chosen by which config keys are present, checked in this order:
@@ -101,13 +126,8 @@ export class ListingFetcher {
         }
       }
 
-      let date: Date | null = null;
       const dm = search(reg.listingBlockDatePattern ?? '(?!x)x', block);
-      if (dm) {
-        // Day first, e.g. 11-08-2026 (Portuguese and most non-US regulators).
-        const d = /(\d{1,2})[-/](\d{1,2})[-/](20\d{2})/.exec(cleanHtml(dm[1]));
-        if (d) date = naiveDate(Number(d[3]), Number(d[2]), Number(d[1]));
-      }
+      const date = dm ? parseBlockDate(cleanHtml(dm[1]), reg.listingBlockDateFormat ?? 'dmy') : null;
 
       items.push(makeItem(link, title, date));
     }

@@ -12,6 +12,8 @@ export interface MonitorRow extends MonitorSettings {
 export interface KeywordSeed {
   kind: KeywordKindName;
   keyword: string;
+  /** 'word' for short keywords that must not match inside other words ('act' vs 'impact'). */
+  match: 'contains' | 'word';
 }
 
 const LISTING_KEYS: (keyof ListingSettings)[] = [
@@ -26,6 +28,7 @@ const LISTING_KEYS: (keyof ListingSettings)[] = [
   'listingBlockPattern',
   'listingBlockTitlePattern',
   'listingBlockDatePattern',
+  'listingBlockDateFormat',
   'listingBlockSubjectPattern',
 ];
 
@@ -86,7 +89,7 @@ export function configToMonitor(
   const keywords: KeywordSeed[] = [];
   for (const [kind, field] of Object.entries(KEYWORD_FIELDS) as [KeywordKindName, keyof RegulatorConfig][]) {
     for (const k of (cfg[field] as Keyword[] | undefined) ?? []) {
-      keywords.push({ kind, keyword: typeof k === 'string' ? k : k.keyword });
+      keywords.push(typeof k === 'string' ? { kind, keyword: k, match: 'contains' } : { kind, keyword: k.keyword, match: k.match });
     }
   }
   return { source, settings, keywords };
