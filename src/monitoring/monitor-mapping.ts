@@ -114,6 +114,9 @@ export function monitorToConfig(row: MonitorRow, keywords: EffectiveKeywords): R
     daysLookback: row.daysLookback,
     bulkThreshold: row.bulkThreshold,
   };
+
+  
+
   if (s.combineFeeds !== undefined) cfg.combineFeeds = s.combineFeeds;
   if (s.listingPages) cfg.listingPages = s.listingPages as ListingSettings[];
   if (s.jsonSources) cfg.jsonSources = s.jsonSources as JsonSource[];

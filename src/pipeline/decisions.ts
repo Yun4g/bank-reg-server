@@ -38,7 +38,7 @@ export function decide(status: PlatformStatus, tenantVerdict: KeywordVerdict | n
   return { include: false, decision: 'not_relevant', reason: `platform ${status}` };
 }
 
-/** The keyword verdict's rule -> the publication status it produces. */
+
 export function statusFromVerdict(v: KeywordVerdict): Exclude<PlatformStatus, 'baseline' | 'aged_out' | 'year_filtered' | 'irrelevant'> | null {
   switch (v.rule) {
     case 'require':

@@ -26,19 +26,7 @@ export function schedulerEnabled(env = process.env): boolean {
   return env.SCHEDULER_ENABLED === 'true';
 }
 
-/**
- * The in-app scheduler (Phase 9). Replaces one GitHub Actions workflow per
- * regulator for regulators on the database pipeline. Off unless
- * SCHEDULER_ENABLED=true, so only one instance (the worker) runs it.
- *
- *  - One cron job per database-mode monitor, from schedule_cron / schedule_timezone.
- *  - Monitors whose regulator is inactive are skipped; the list is reloaded every 10 minutes.
- *  - A failed run is retried after 1, 5 and 15 minutes.
- *  - Platform admins are emailed after repeated failures or repeated empty fetches.
- *  - Failed deliveries are re-sent every 30 minutes (up to MAX_ATTEMPTS).
- *
- * Legacy and shadow regulators keep running from GitHub Actions until cut-over.
- */
+
 @Injectable()
 export class SchedulerService implements OnApplicationBootstrap, OnApplicationShutdown {
   private readonly log = new Logger('Scheduler');
@@ -75,12 +63,13 @@ export class SchedulerService implements OnApplicationBootstrap, OnApplicationSh
     this.timers.add(t);
   }
 
-  /** Adds, updates and removes cron jobs to match the database. Returns the active keys. */
   async reconcile(): Promise<string[]> {
+    
     const rows = await this.db.regulatorMonitor.findMany({
       where: { pipelineMode: 'database', scheduleCron: { not: null }, regulator: { status: { not: 'inactive' } } },
       select: { regulatorKey: true, scheduleCron: true, scheduleTimezone: true },
     });
+
     const wanted = new Map(rows.map((r) => [r.regulatorKey, `${r.scheduleCron}|${r.scheduleTimezone}`]));
     for (const key of [...this.crons.keys()]) if (wanted.get(key) !== this.crons.get(key)) this.remove(key);
     for (const r of rows) {

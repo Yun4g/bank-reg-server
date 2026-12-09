@@ -27,12 +27,7 @@ export const slashDate = (v: unknown, fmt?: 'dmy' | 'mdy'): Date | null => {
 const fillTemplate = (tpl: string, values: Record<string, string>): string =>
   tpl.replace(/\{(\w+)\}/g, (_, k: string) => values[k] ?? '');
 
-/**
- * Reads the JSON data feed a regulator's own website is built from
- * (port of fetch_from_json). South Africa, Rwanda, Zambia and Angola send an
- * empty page and build the content in the browser; reading the feed directly
- * gives clean titles, links and dates with no browser needed.
- */
+
 @Injectable()
 export class JsonFetcher {
   private readonly log = new Logger('JsonFetcher');
@@ -42,9 +37,10 @@ export class JsonFetcher {
   async fetch(reg: RegulatorConfig, src: JsonSource): Promise<MonitorItem[]> {
     this.log.log(`  Trying JSON feed: ${src.url.slice(0, 95)}`);
     let data: unknown;
+    
     try {
       const res = src.postBody
-        ? // Search services that take the query in a POST body (Angola).
+        ? 
           await this.http.postJson(src.url, src.postBody, {
             reg,
             timeoutMs: 40_000,
@@ -59,25 +55,31 @@ export class JsonFetcher {
             reg,
             timeoutMs: 40_000,
             headers: { ...HEADERS, Accept: 'application/json' },
+
           });
+         
+      console.log(res, 'monitoring response')  
       if (res.status >= 400) throw new Error(`HTTP ${res.status}`);
       data = JSON.parse(res.text);
+
+      console.log(data, 'monitoring data')
     } catch (e) {
-      this.log.log(`    JSON feed failed: ${errMsg(e)}`);
+      this.log.log(`JSON feed failed: ${errMsg(e)}`);
       return [];
     }
 
     if (src.jsonapi) {
-      // Drupal JSON:API (Zambia): fields in data[].attributes, the document a
-      // separate file record in included[], joined through the relationship.
+ 
       const doc = data as { data?: Rec[]; included?: Rec[] };
       const files = new Map<string, string>();
+     
       for (const f of doc.included ?? []) {
         if (f && typeof f === 'object') {
           const uri = ((f.attributes as Rec | undefined)?.uri ?? {}) as Rec;
           files.set(String(f.id), String(uri.url ?? ''));
         }
       }
+      
       data = (doc.data ?? []).map((rec) => {
         const attrs: Rec = { ...((rec.attributes as Rec) ?? {}) };
         const rels = (rec.relationships as Rec | undefined) ?? {};

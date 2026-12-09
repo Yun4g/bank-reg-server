@@ -56,10 +56,12 @@ export class PipelineService {
   async run(rawKey: string, opts: RunOptions = {}): Promise<PipelineRunResult> {
     const key = (rawKey ?? '').trim().toLowerCase();
     const reg = await this.configs.get(key);
+
     if (!reg) throw new NotFoundException(`Unknown regulator '${key}'`);
     const release = await this.locks.acquire(key);
     if (!release) throw new ConflictException(`A run for '${key}' is already in progress`);
     const runId = opts.runId ?? randomUUID();
+    
     try {
       const mode = await this.modeOf(key);
       if (mode === 'database') return await this.runDatabase(key, runId, opts);
@@ -75,11 +77,14 @@ export class PipelineService {
 
   private async runDatabase(key: string, runId: string, opts: RunOptions): Promise<PipelineRunResult> {
     const reg = (await this.configs.get(key))!;
+
     const startedAt = new Date();
     let processed: ProcessResult | null = null;
     let planned: PlannedDelivery[] = [];
+   
     try {
       processed = await this.processing.process(key, reg);
+
       if (processed.status !== 'no-items') {
         planned = await this.deliveries.plan(key, reg, { runBulk: processed.bulk, shadow: false });
         await this.deliveries.send({ regulatorKey: key });
@@ -88,6 +93,7 @@ export class PipelineService {
       await this.record(key, runId, startedAt, opts, processed, planned, e);
       throw e;
     }
+    
     const result = await this.record(key, runId, startedAt, opts, processed, planned, null);
     const statuses = new Map(
       (await this.db!.delivery.findMany({

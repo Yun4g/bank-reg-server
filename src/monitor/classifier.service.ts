@@ -63,7 +63,6 @@ export class ClassifierService {
     return containsAny(title, reg.instrumentKeywords);
   }
 
-  /** Steps 1 to 4 only: no AI call, no logging. Used by classify() and the dry run. */
   explain(title: string, reg: RegulatorConfig): KeywordVerdict {
     if (!this.passesRequiredKeywords(title, reg)) return { decision: 'drop', rule: 'require' };
     if (this.isHardExcluded(title, reg)) return { decision: 'drop', rule: 'hard_exclude' };

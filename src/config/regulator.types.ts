@@ -26,7 +26,6 @@ export interface ListingSettings {
 /** A JSON data feed, the same one the regulator's own website reads. */
 export interface JsonSource {
   url: string;
-  /** Where the list sits in the response (omit if the response IS the list). */
   listKey?: string;
   title?: string;
   link?: string;
@@ -34,9 +33,7 @@ export interface JsonSource {
   categories?: string;
   excludeCategories?: string[];
   linkBase?: string;
-  /** If set, the feed is queried with POST and this JSON body. */
   postBody?: unknown;
-  /** Build the title from several fields, e.g. "{Title}: {Assunto}". */
   titleTemplate?: string;
   /** Build the link from fields, each URL-quoted. */
   linkTemplate?: string;
@@ -77,7 +74,7 @@ export interface RegulatorConfig extends ListingSettings {
 
   /** Days back an item may be dated and still be sent (default: appConfig().daysLookback). */
   daysLookback?: number;
-  /** More relevant items than this in one run go to review (default: appConfig().bulkThreshold). */
+
   bulkThreshold?: number;
 
   requireKeywords?: Keyword[];

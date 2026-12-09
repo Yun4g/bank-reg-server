@@ -98,13 +98,7 @@ export class HttpClientService {
   }
 }
 
-/**
- * Character encoding. Python's requests guesses ISO-8859-1 whenever a server
- * omits the charset, which turns "POSIÇÃO" into "POSIÃ‡ÃƒO" in every email.
- * The original fix was to sniff the real encoding; the same is done here:
- * trust a declared charset, otherwise try strict UTF-8, then a <meta charset>,
- * then Windows-1252.
- */
+
 export function decodeBody(buf: Buffer, contentType: string): string {
   const declared = /charset=([^;]+)/i.exec(contentType)?.[1]?.trim().replace(/["']/g, '').toLowerCase();
   if (declared && declared !== 'iso-8859-1') {

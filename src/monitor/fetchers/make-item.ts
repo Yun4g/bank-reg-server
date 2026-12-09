@@ -38,7 +38,7 @@ export function absoluteLink(link: string, baseUrl: string): string {
   }
 }
 
-/** Append items whose id has not been seen yet in this run (de-dup by link). */
+
 export function mergeUnique(target: MonitorItem[], seenIds: Set<string>, items: MonitorItem[]) {
   for (const item of items) {
     if (seenIds.has(item.id)) continue;

@@ -26,6 +26,8 @@ export class DbRegulatorConfigSource implements RegulatorConfigSource {
       where: { active: true, OR: [{ scope: 'global' }, { scope: 'regulator', regulatorKey: key }] },
       orderBy: { createdAt: 'asc' },
     });
+
+    
     const keywords = resolveKeywords(rules as KeywordRuleLike[], { regulatorKey: key, useGlobalKeywords: row.useGlobalKeywords });
     return monitorToConfig(row as MonitorRow, keywords);
   }

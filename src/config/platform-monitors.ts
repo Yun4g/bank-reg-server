@@ -1,12 +1,6 @@
 import { RegulatorConfig } from './regulator.types';
 
-/**
- * Monitors added for the multi-bank platform (Phase 7). Unlike REGULATORS these are
- * not tied to one bank: there is no legacy subsidiary, no GitHub workflow and no
- * seen_*.json; they run only on the database pipeline. Seeded with
- * `npm run monitors:seed-platform`, which leaves them in 'testing' until a platform
- * admin has checked a few real runs and marks them 'ready'.
- */
+
 export const PLATFORM_MONITORS: Record<string, RegulatorConfig> = {
   nigeria: {
     country: 'Nigeria',

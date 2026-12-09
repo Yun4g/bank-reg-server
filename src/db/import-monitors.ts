@@ -69,6 +69,7 @@ export async function importMonitors(
     const existingRules = await db.keywordRule.findMany({
       where: { scope: 'regulator', regulatorKey: key, createdBy: IMPORT_ACTOR },
     });
+    
     const id = (kind: string, keyword: string, match: string) => `${kind}\u0000${keyword}\u0000${match}`;
     const wanted = new Set(keywords.map((k) => id(k.kind, k.keyword, k.match)));
     const have = new Set(existingRules.filter((r) => r.effect === 'add').map((r) => id(r.kind, r.keyword, r.match)));

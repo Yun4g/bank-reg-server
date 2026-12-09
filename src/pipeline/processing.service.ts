@@ -29,12 +29,7 @@ export interface ProcessResult {
 
 const CHUNK = 500;
 
-/**
- * Stage A of the tenant-aware pipeline (Phase 5): the work done ONCE per regulator,
- * whoever subscribes. Fetch, find what is new against `publications` (the global
- * seen list that replaces seen_<key>.json), filter, classify with the regulator's
- * keywords and a bank-neutral AI prompt, and analyse each relevant publication once.
- */
+
 @Injectable()
 export class ProcessingService {
   private readonly log = new Logger('Processing');
@@ -48,7 +43,6 @@ export class ProcessingService {
     private readonly usage: AiUsageRecorder,
   ) {}
 
-  /** Active subscriptions of active banks for this regulator. */
   async subscriberCount(key: string): Promise<number> {
     return this.db.subscription.count({ where: { regulatorKey: key, active: true, tenant: { status: 'active' } } });
   }
@@ -69,68 +63,86 @@ export class ProcessingService {
     };
 
     const fetched = await this.fetcher.fetchItems(reg);
+
     const items = [...new Map(fetched.map((i) => [i.id, i])).values()];
     result.retrieved = items.length;
+    
     if (!items.length) {
       this.log.error(`${key}: no items retrieved from any source.`);
       return { ...result, status: 'no-items' };
     }
 
     const known = await this.knownIds(key, items.map((i) => i.id));
+
     result.alreadySeen = known.size;
+
     const fresh = items.filter((i) => !known.has(i.id));
+
     result.newItems = fresh.length;
 
-    // Decision D7: a regulator with no publications yet records everything as a
-    // baseline and sends nothing (the old silentFirstRun, always on here).
+
     if ((await this.db.publication.count({ where: { regulatorKey: key } })) === 0) {
       result.insertedIds = await this.insert(key, fresh.map((i) => ({ item: i, status: 'baseline' as const, reason: 'first run' })));
       this.log.log(`${key}: first run, ${fresh.length} item(s) recorded as baseline. Nothing sent.`);
+    
       return { ...result, status: 'silent-first-run' };
     }
+
     if (!fresh.length) return result;
 
     const subscribers = await this.subscriberCount(key);
+
     const cutoff = reg.daysLookback ?? cfg.daysLookback;
     const minYear = reg.yearLookback === undefined || reg.yearLookback === null ? null : new Date().getFullYear() - reg.yearLookback;
 
     const decided: Array<{ item: MonitorItem; status: PlatformStatus; reason: string }> = [];
+   
     let toClassify: MonitorItem[] = [];
+
     for (const i of fresh) {
       if (i.date && ageInDays(i.date) > cutoff) {
         decided.push({ item: i, status: 'aged_out', reason: `older than ${cutoff} days` });
         result.agedOut++;
         continue;
       }
+
       const y = minYear === null ? null : yearFromTitle(i.title);
+
       if (y !== null && minYear !== null && y < minYear) {
         decided.push({ item: i, status: 'year_filtered', reason: `title year ${y} < ${minYear}` });
         result.yearFiltered++;
         continue;
       }
+
       toClassify.push(i);
     }
+
     if (cfg.testMode && toClassify.length > 3) {
       this.log.log(`TEST MODE: classifying 3 of ${toClassify.length} item(s); the rest stay new for the next run.`);
       toClassify = toClassify.slice(0, 3);
     }
 
     const onUsage = this.usage.for({ regulatorKey: key });
+
     for (const i of toClassify) {
       const v = this.classifier.explain(i.title, reg);
       const byKeyword = statusFromVerdict(v);
+
       if (byKeyword) {
         decided.push({ item: i, status: byKeyword, reason: `keyword ${v.rule}` });
       } else if (!subscribers) {
-        // Decision D6: nobody subscribes, so no AI is spent on this regulator.
         decided.push({ item: i, status: 'irrelevant', reason: 'ai not run: no active subscribers' });
       } else {
         const keep = await this.ai.isRelevant(i, reg, sharedBriefingContext(reg), onUsage);
         decided.push({ item: i, status: keep ? 'relevant' : 'irrelevant', reason: keep ? 'ai: relevant' : 'ai: not relevant' });
       }
+
     }
+
+
     result.classified = toClassify.length;
     result.relevant = decided.filter((d) => d.status === 'relevant').length;
+   
     result.bulk = result.relevant > (reg.bulkThreshold ?? cfg.bulkThreshold);
 
     result.insertedIds = await this.insert(key, decided);
@@ -142,6 +154,7 @@ export class ProcessingService {
       });
       for (const p of relevant) await this.analyse(key, reg, p);
     }
+    
     this.log.log(
       `${key}: ${result.newItems} new, ${result.agedOut} aged out, ${result.yearFiltered} year-filtered, ` +
         `${result.relevant} relevant of ${result.classified} classified${result.bulk ? ' (BULK)' : ''}.`,
@@ -149,7 +162,10 @@ export class ProcessingService {
     return result;
   }
 
-  /** Reads and analyses one publication once, storing the shared analysis on it. Reused by rescues (D2). */
+
+
+
+
   async analyse(
     key: string,
     reg: RegulatorConfig,
@@ -172,6 +188,7 @@ export class ProcessingService {
 
   private async knownIds(key: string, ids: string[]): Promise<Set<string>> {
     const known = new Set<string>();
+   
     for (let n = 0; n < ids.length; n += CHUNK) {
       const rows = await this.db.publication.findMany({
         where: { regulatorKey: key, externalId: { in: ids.slice(n, n + CHUNK) } },
@@ -182,8 +199,10 @@ export class ProcessingService {
     return known;
   }
 
+
   private async insert(key: string, rows: Array<{ item: MonitorItem; status: PlatformStatus; reason: string }>): Promise<string[]> {
     const ids: string[] = [];
+
     for (let n = 0; n < rows.length; n += CHUNK) {
       const created = await this.db.publication.createManyAndReturn({
         data: rows.slice(n, n + CHUNK).map(({ item, status, reason }) => ({

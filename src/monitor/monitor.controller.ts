@@ -65,12 +65,7 @@ export class MonitorController {
     }
   }
 
-  /**
-   * "Run now" (Phase 8). Platform admins may run any regulator. A bank admin may run
-   * only a regulator its bank actively subscribes to, once per TENANT_RUN_WINDOW_MS,
-   * and the run records the bank (runs.triggered_by_tenant_id). Who asked comes from
-   * the session, never from a header.
-   */
+ 
   @Post('monitor/:regulator/run')
   @RunRateLimit()
   @RequireSession('signed-in')
@@ -83,12 +78,16 @@ export class MonitorController {
   ): Promise<PipelineRunResult | RunStarted> {
     const { key } = await configOr404(this.configs, raw);
     const { wait } = parseOr400(runQuery, query);
+
     const tenantId = await this.authorise(viewer, key);
+    
     const opts = { triggeredBy: viewer.email, trigger: 'manual' as const, triggeredByTenantId: tenantId };
 
     if (wait === 'true') return this.pipeline.run(key, opts);
 
+    
     if (await this.pipeline.isRunning(key)) throw new ConflictException(`A run for '${key}' is already in progress`);
+   
     const runId = randomUUID();
     this.pipeline.run(key, { ...opts, runId }).catch((e: unknown) => {
       this.log.error(`Background run ${runId} for ${key} failed: ${(e as Error)?.message ?? String(e)}`);
@@ -97,7 +96,6 @@ export class MonitorController {
     return { runId, regulator: key, status: 'started' };
   }
 
-  /** Returns the bank id to record, or null for a platform admin. Throws when not allowed. */
   private async authorise(viewer: Viewer, key: string): Promise<string | null> {
     if (viewer.isPlatformAdmin) return null;
     if (!viewer.tenant || viewer.role !== 'admin') throw new ForbiddenException('Only a bank administrator can start a run.');

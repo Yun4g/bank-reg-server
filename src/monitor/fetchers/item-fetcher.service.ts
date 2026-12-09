@@ -26,17 +26,21 @@ export class ItemFetcherService {
   ) {}
 
   async fetchItems(reg: RegulatorConfig): Promise<MonitorItem[]> {
+   
     if (reg.jsonSources?.length) {
       const combined: MonitorItem[] = [];
       const ids = new Set<string>();
+
       for (const src of reg.jsonSources) {
         mergeUnique(combined, ids, await this.json.fetch(reg, src));
       }
+
       this.log.log(
         `  Combined across ${reg.jsonSources.length} JSON feed(s): ${combined.length} unique items`,
       );
       return combined;
     }
+
 
     if (reg.combineFeeds) {
       const combined: MonitorItem[] = [];
@@ -44,10 +48,12 @@ export class ItemFetcherService {
       for (const url of reg.feeds ?? []) {
         mergeUnique(combined, ids, await this.feeds.fetch(url, reg));
       }
+
       if (combined.length) {
         this.log.log(`  Combined across ${reg.feeds.length} feed(s): ${combined.length} unique items`);
         return combined;
       }
+
       this.log.log('  No feed yielded items, falling back to listing page(s)');
     } else {
       for (const url of reg.feeds ?? []) {
@@ -60,7 +66,6 @@ export class ItemFetcherService {
       const combined: MonitorItem[] = [];
       const ids = new Set<string>();
       for (const pageCfg of reg.listingPages) {
-        // Each entry may override listing settings for that page only.
         mergeUnique(combined, ids, await this.listings.fetch({ ...reg, ...pageCfg }));
       }
       this.log.log(`  Combined across ${reg.listingPages.length} page(s): ${combined.length} unique items`);
