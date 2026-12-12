@@ -156,7 +156,8 @@ export class BriefingEmailBuilder {
          </td></tr>`
       : '';
 
-    const cards = items.map((i, n) => this.card(i, reg, primary, n === items.length - 1)).join('');
+    // With one item the top panel already lists its deadlines, so the card leaves them out.
+    const cards = items.map((i, n) => this.card(i, reg, primary, n === items.length - 1, count > 1 || !upcoming.length)).join('');
 
     return `<!DOCTYPE html>
 <html lang="en"><head>
@@ -216,10 +217,10 @@ export class BriefingEmailBuilder {
   }
 
   /** One publication. */
-  private card(item: MonitorItem, reg: RegulatorConfig, primary: string, last: boolean): string {
+  private card(item: MonitorItem, reg: RegulatorConfig, primary: string, last: boolean, showDeadlines: boolean): string {
     const ai = item.ai ?? { summary: '', learning_points: [], call_to_action: [] };
     const unread = !!ai.no_content;
-    const deadlines = unread ? [] : (ai.deadlines ?? []);
+    const deadlines = unread || !showDeadlines ? [] : (ai.deadlines ?? []);
     const host = hostOf(item.link) || hostOf(reg.baseUrl);
     const titleEn = (ai.title_english ?? '').trim();
     const translated =

@@ -270,12 +270,7 @@ Respond with ONLY this JSON, no code fences:
     }
   }
 
-  /**
-   * Rewrites the shared analysis for one bank: its name, legal entity, audience and
-   * business context, in its briefing language. A short call on an existing summary,
-   * not a re-read of the document, so it costs far less than analyse(). On any failure
-   * the shared analysis is returned unchanged.
-   */
+
   async tailor(
     shared: Analysis,
     reg: RegulatorConfig,
