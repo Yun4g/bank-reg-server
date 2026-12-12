@@ -59,7 +59,9 @@ export class PipelineService {
 
     if (!reg) throw new NotFoundException(`Unknown regulator '${key}'`);
     const release = await this.locks.acquire(key);
+    
     if (!release) throw new ConflictException(`A run for '${key}' is already in progress`);
+    
     const runId = opts.runId ?? randomUUID();
     
     try {
@@ -93,7 +95,7 @@ export class PipelineService {
       await this.record(key, runId, startedAt, opts, processed, planned, e);
       throw e;
     }
-    
+
     const result = await this.record(key, runId, startedAt, opts, processed, planned, null);
     const statuses = new Map(
       (await this.db!.delivery.findMany({

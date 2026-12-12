@@ -1,10 +1,12 @@
 name: Botswana Central Bank Monitor
 
 on:
-  schedule:
-    # Bank of Botswana publishes press releases and public notices a few times
-    # a month, so once daily at 09:00 UTC (11:00 Gaborone) is sufficient.
-    - cron: "0 9 * * *"
+  # Disabled 2026-12-12: this regulator now runs on the database pipeline (in-app scheduler).
+  # See docs/phases/CUTOVER_RUNBOOK.md (M4). Re-enable only when rolling back to legacy.
+  # schedule:
+  #   # Bank of Botswana publishes press releases and public notices a few times
+  #   # a month, so once daily at 09:00 UTC (11:00 Gaborone) is sufficient.
+  #   - cron: "0 9 * * *"
   workflow_dispatch:
 
 jobs:

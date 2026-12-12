@@ -1,10 +1,12 @@
 name: Mozambique Central Bank Monitor
 
 on:
-  schedule:
-    # Banco de Moçambique publishes avisos and circulares a few times a month,
-    # so once daily is sufficient. 07:00 UTC is 09:00 in Maputo.
-    - cron: "0 7 * * *"
+  # Disabled 2026-12-12: this regulator now runs on the database pipeline (in-app scheduler).
+  # See docs/phases/CUTOVER_RUNBOOK.md (M4). Re-enable only when rolling back to legacy.
+  # schedule:
+  #   # Banco de Moçambique publishes avisos and circulares a few times a month,
+  #   # so once daily is sufficient. 07:00 UTC is 09:00 in Maputo.
+  #   - cron: "0 7 * * *"
   workflow_dispatch:
 
 jobs:

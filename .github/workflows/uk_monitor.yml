@@ -1,12 +1,14 @@
 name: UK Monitor (PRA and FCA)
 
 on:
-  schedule:
-    # The Bank of England and the FCA publish on UK working days, usually in
-    # the morning. 10:00 UTC is 11:00 in London during British Summer Time and
-    # 10:00 in winter, so same-day items are caught. Once daily keeps Actions
-    # minutes down.
-    - cron: "0 10 * * *"
+  # Disabled 2026-12-12: this regulator now runs on the database pipeline (in-app scheduler).
+  # See docs/phases/CUTOVER_RUNBOOK.md (M4). Re-enable only when rolling back to legacy.
+  # schedule:
+  #   # The Bank of England and the FCA publish on UK working days, usually in
+  #   # the morning. 10:00 UTC is 11:00 in London during British Summer Time and
+  #   # 10:00 in winter, so same-day items are caught. Once daily keeps Actions
+  #   # minutes down.
+  #   - cron: "0 10 * * *"
   workflow_dispatch:
 
 jobs:

@@ -70,8 +70,11 @@ export class SchedulerService implements OnApplicationBootstrap, OnApplicationSh
       select: { regulatorKey: true, scheduleCron: true, scheduleTimezone: true },
     });
 
+
     const wanted = new Map(rows.map((r) => [r.regulatorKey, `${r.scheduleCron}|${r.scheduleTimezone}`]));
+    
     for (const key of [...this.crons.keys()]) if (wanted.get(key) !== this.crons.get(key)) this.remove(key);
+   
     for (const r of rows) {
       if (this.crons.has(r.regulatorKey)) continue;
       try {
@@ -100,11 +103,10 @@ export class SchedulerService implements OnApplicationBootstrap, OnApplicationSh
     this.crons.delete(key);
   }
 
-  /** One scheduled run, with retries. Never throws. */
+
   async tick(key: string, sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))): Promise<void> {
     for (let attempt = 0; ; attempt++) {
       try {
-        // 'no-items' is not retried: the site answered, it just listed nothing (checkHealth watches for that).
         await this.pipeline.run(key, { trigger: 'schedule', triggeredBy: 'scheduler' });
         break;
       } catch (e) {
@@ -124,7 +126,6 @@ export class SchedulerService implements OnApplicationBootstrap, OnApplicationSh
     await this.checkHealth(key).catch((e) => this.log.error(`${key}: health check failed: ${errMsg(e)}`));
   }
 
-  /** Looks at the latest runs and emails platform admins when a regulator needs attention. */
   async checkHealth(key: string, now = Date.now()): Promise<string | null> {
     const runs = await this.db.run.findMany({
       where: { regulator: key },

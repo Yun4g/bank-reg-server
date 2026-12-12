@@ -1,8 +1,10 @@
 name: Zambia Regulatory Monitor
 
 on:
-  schedule:
-    - cron: "0 14 * * *"
+  # Disabled 2026-12-12: this regulator now runs on the database pipeline (in-app scheduler).
+  # See docs/phases/CUTOVER_RUNBOOK.md (M4). Re-enable only when rolling back to legacy.
+  # schedule:
+  #   - cron: "0 14 * * *"
   workflow_dispatch:
 
 concurrency:

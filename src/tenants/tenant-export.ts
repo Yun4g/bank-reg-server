@@ -7,12 +7,7 @@ import { DB, Db } from '../db/database';
 /** Bumped when the export layout changes, so a bank's tooling can tell. */
 export const EXPORT_VERSION = 1;
 
-/**
- * Phase 12: everything the platform holds about one bank, as one JSON document
- * (data portability, and the record handed over if a bank leaves). Only this
- * bank's rows; shared publications appear only through its own decisions and
- * deliveries. No secrets are held per bank, so none can leak here.
- */
+
 @Injectable()
 export class TenantExportService {
   constructor(@Inject(DB) private readonly db: Db) {}
