@@ -271,7 +271,8 @@ export class DeliveryService {
       const branding = await this.brandingFor(d.tenantId, d.subscription.tenant.name, this.db);
       const html = this.builder.html(items, reg, branding, { entityName: d.subscription.entityName }, d.reviewMode);
 
-      const actual = await this.sender.send({ to: route.to, cc: route.cc, subject: d.subject, html, senderName: branding.displayName, deliveryId: id });
+      // Sent under the platform's name (BREVO_SENDER_NAME), not the bank's; the bank's branding stays in the email body.
+      const actual = await this.sender.send({ to: route.to, cc: route.cc, subject: d.subject, html, deliveryId: id });
       await this.db.delivery.update({
         where: { id },
         data: { status: 'sent', sentAt: new Date(), error: null, toRecipients: actual.to, ccRecipients: actual.cc },

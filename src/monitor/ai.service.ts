@@ -3,7 +3,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { appConfig } from '../config/app.config';
 import { RegulatorConfig } from '../config/regulator.types';
 import { errMsg, parseModelJson } from '../common/text.utils';
-import { Analysis, ExtractedContent, MonitorItem } from './item.types';
+import { Analysis, cleanDeadlines, ExtractedContent, MonitorItem } from './item.types';
 
 
 
@@ -195,7 +195,7 @@ Respond with ONLY this JSON, no other text:
         'and do not restate the original title there.'
       : '';
     const titleField = isForeign
-      ? '\n\n4. "title_english" — a faithful English translation of the document title only. ' +
+      ? '\n\n5. "title_english" — a faithful English translation of the document title only. ' +
         'One line, no commentary, no added words. If the title is already in English, return an empty string.'
       : '';
 
@@ -214,7 +214,9 @@ Produce JSON with these fields:
 
 2. "learning_points": 3 to 5 bullets on practical implications, requirements, deadlines, or what the affected teams should know.
 
-3. "call_to_action": specific actions if the item requires any, otherwise an empty list [].${titleField}
+3. "call_to_action": specific actions if the item requires any, otherwise an empty list [].
+
+4. "deadlines": every date the document itself sets for compliance, submission, comments, reporting, transition or entry into force. Each entry is {"date": the date exactly as the document states it, "iso": "YYYY-MM-DD" only when the document gives an exact calendar date (omit it for relative dates such as "within 90 days"), "what": one short sentence on what is due or takes effect}. Never infer or calculate a date that is not written in the source. If the document sets no dates, return [].${titleField}
 
 WRITING RULES (strict):
 - Do NOT use em dashes. Use commas, periods, semicolons, or parentheses.
@@ -226,7 +228,7 @@ WRITING RULES (strict):
 - Where useful, note the implication for ${ctx.entity} specifically.
 
 Respond with ONLY this JSON, no code fences:
-{"summary": "...", "learning_points": ["...", "...", "..."], "call_to_action": ["..."]${jsonExtra}}`;
+{"summary": "...", "learning_points": ["...", "...", "..."], "call_to_action": ["..."], "deadlines": [{"date": "...", "iso": "YYYY-MM-DD", "what": "..."}]${jsonExtra}}`;
 
     try {
       const msg = await this.anthropic().messages.create(
@@ -248,10 +250,12 @@ Respond with ONLY this JSON, no code fences:
         summary: data.summary ?? '',
         learning_points: data.learning_points ?? [],
         call_to_action: data.call_to_action ?? [],
+        deadlines: cleanDeadlines(data.deadlines),
         title_english: data.title_english ?? '',
       };
       this.log.log(
-        `  Analysis complete: ${result.learning_points.length} points, ${result.call_to_action.length} actions`,
+        `  Analysis complete: ${result.learning_points.length} points, ${result.call_to_action.length} actions, ` +
+          `${result.deadlines!.length} deadlines`,
       );
       return result;
     } catch (e) {
@@ -285,13 +289,13 @@ Respond with ONLY this JSON, no code fences:
     const prompt = `Rewrite this regulatory briefing from the ${reg.regulator} (${reg.country}) for ${who}.${
       ctx.businessContext ? `\nAbout the bank: ${ctx.businessContext}` : ''
     }
-Write the whole response in ${language}. Keep every fact, deadline, amount and obligation exactly as given. Do not add facts that are not in the briefing. Do not use em dashes or emojis.
+Write the whole response in ${language}. Keep every fact, deadline, amount and obligation exactly as given. Do not add facts that are not in the briefing. Do not use em dashes or emojis. In "deadlines", keep each "iso" value unchanged and keep the same entries; only rewrite "date" and "what" into ${language}.
 
 BRIEFING (JSON):
-${JSON.stringify({ summary: shared.summary, learning_points: shared.learning_points, call_to_action: shared.call_to_action })}
+${JSON.stringify({ summary: shared.summary, learning_points: shared.learning_points, call_to_action: shared.call_to_action, deadlines: shared.deadlines ?? [] })}
 
 Respond with ONLY this JSON, no code fences:
-{"summary": "...", "learning_points": ["..."], "call_to_action": ["..."]}`;
+{"summary": "...", "learning_points": ["..."], "call_to_action": ["..."], "deadlines": [{"date": "...", "iso": "YYYY-MM-DD", "what": "..."}]}`;
     try {
       const msg = await this.anthropic().messages.create(
         { model: this.model(), max_tokens: this.maxTokens(2048), messages: [{ role: 'user', content: prompt }] },
@@ -305,6 +309,11 @@ Respond with ONLY this JSON, no code fences:
         summary: data.summary,
         learning_points: data.learning_points ?? shared.learning_points,
         call_to_action: data.call_to_action ?? shared.call_to_action,
+        // The tailored copy may translate the wording, but never adds or drops a date.
+        deadlines: (() => {
+          const t = cleanDeadlines(data.deadlines);
+          return t.length === (shared.deadlines ?? []).length ? t : shared.deadlines;
+        })(),
       };
     } catch (e) {
       this.log.error(`  Tailoring failed: ${errMsg(e)}. Using the shared briefing.`);

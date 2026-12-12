@@ -57,12 +57,8 @@ export class JsonFetcher {
             headers: { ...HEADERS, Accept: 'application/json' },
 
           });
-         
-      console.log(res, 'monitoring response')  
       if (res.status >= 400) throw new Error(`HTTP ${res.status}`);
       data = JSON.parse(res.text);
-
-      console.log(data, 'monitoring data')
     } catch (e) {
       this.log.log(`JSON feed failed: ${errMsg(e)}`);
       return [];

@@ -1,6 +1,5 @@
 import { resetAppConfig } from '../config/app.config';
 import { REGULATORS } from '../config/regulators.config';
-import { EmailBuilderService } from '../monitor/email-builder.service';
 import { MonitorItem } from '../monitor/item.types';
 import { BriefingEmailBuilder, effectiveBranding, PLATFORM_BRANDING } from './briefing-email.builder';
 import { BriefingChannel, BriefingSender, OutgoingBriefing } from './briefing-sender';
@@ -65,7 +64,7 @@ describe('routeRecipients (Phase 5, D4) and bounces (Phase 11)', () => {
 });
 
 describe('BriefingEmailBuilder (Phase 6 branding)', () => {
-  const builder = new BriefingEmailBuilder(new EmailBuilderService());
+  const builder = new BriefingEmailBuilder();
   const reg = REGULATORS.ghana;
   const item: MonitorItem = {
     id: 'x',

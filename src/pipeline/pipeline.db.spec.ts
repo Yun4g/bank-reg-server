@@ -7,7 +7,6 @@ import { PostgresRunHistoryStore } from '../history/postgres-run-history.store';
 import { AiService, UsageListener } from '../monitor/ai.service';
 import { ClassifierService } from '../monitor/classifier.service';
 import { ContentService } from '../monitor/content.service';
-import { EmailBuilderService } from '../monitor/email-builder.service';
 import { ItemFetcherService } from '../monitor/fetchers/item-fetcher.service';
 import { MonitorItem, RunResult } from '../monitor/item.types';
 import { MonitorService } from '../monitor/monitor.service';
@@ -109,7 +108,7 @@ describeIfDb('Tenant-aware pipeline (needs TEST_DATABASE_URL)', () => {
     const classifier = new ClassifierService(ai);
     const usage = new AiUsageRecorder(db);
     const processing = new ProcessingService(db, fetcher, classifier, content, ai, usage);
-    deliveries = new DeliveryService(db, configs, classifier, processing, ai, usage, new BriefingEmailBuilder(new EmailBuilderService()), new BriefingSender(channel));
+    deliveries = new DeliveryService(db, configs, classifier, processing, ai, usage, new BriefingEmailBuilder(), new BriefingSender(channel));
     pipeline = new PipelineService(db, configs, new PostgresRunHistoryStore(db), legacy, processing, deliveries, new RunLockService(db));
     query = new DeliveriesQueryService(db);
   });

@@ -14,7 +14,7 @@ export function brevoConfig(): BrevoConfig {
     return {
         apiKey: (env.BREVO_API_KEY ?? '').trim(),
         senderEmail: (env.BREVO_SENDER_EMAIL ?? '').trim(),
-        senderName: (env.BREVO_SENDER_NAME ?? '').trim() || 'Regulatory Monitor',
+        senderName: (env.BREVO_SENDER_NAME ?? '').trim() || 'Kovapage Finregis',
     };
 }
 
