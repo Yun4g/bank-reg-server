@@ -46,7 +46,11 @@ export function cleanDeadlines(raw: unknown): Deadline[] {
     if (!d || typeof d !== 'object') continue;
     const { date, iso, what } = d as Record<string, unknown>;
     if (typeof date !== 'string' || typeof what !== 'string' || !date.trim() || !what.trim()) continue;
-    const exact = typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(iso) && !Number.isNaN(Date.parse(iso)) ? iso : undefined;
+    // An exact date only when the document's own wording names a day ("31 March 2027",
+    // "2027-03-31"); "October 2026" or "Q1 2027" stays relative, so no false countdown.
+    const namesDay = /\b\d{1,2}(st|nd|rd|th|er)?\b(?!\s*(days?|jours?|months?|mois|weeks?|semaines?))/i.test(date.replace(/\b\d{4}\b/g, ''));
+    const exact =
+      namesDay && typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(iso) && !Number.isNaN(Date.parse(iso)) ? iso : undefined;
     out.push({ date: date.trim(), what: what.trim(), ...(exact ? { iso: exact } : {}) });
   }
   return out.sort((a, b) => (a.iso && b.iso ? a.iso.localeCompare(b.iso) : a.iso ? -1 : b.iso ? 1 : 0)).slice(0, 8);
