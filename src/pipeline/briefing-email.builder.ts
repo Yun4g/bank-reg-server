@@ -62,7 +62,8 @@ const C = {
   signalSoft: '#fdeee4',
   warn: '#8a4f00',
   warnSoft: '#fdf1dc',
-  muted: '#f6f7fa',
+  muted: '#eef1f6',
+  brandSoft: '#e9effc',
 };
 const FONT = "'Plus Jakarta Sans','Segoe UI',Helvetica,Arial,sans-serif";
 
@@ -83,10 +84,7 @@ function isPast(d: Deadline, now = new Date()): boolean {
   return !!d.iso && Date.parse(`${d.iso}T23:59:59Z`) < now.getTime();
 }
 
-/**
- * The tenant briefing email. Table-based layout (Outlook renders tables reliably,
- * not floats or flexbox), inline styles only, every regulator or AI string escaped.
- */
+
 @Injectable()
 export class BriefingEmailBuilder {
   subject(items: MonitorItem[], reg: RegulatorConfig, b: EffectiveBranding, a: BriefingAudience, reviewMode: boolean): string {
@@ -144,7 +142,7 @@ export class BriefingEmailBuilder {
       ? `<tr><td style="padding:8px 32px 8px 32px;">
            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;background:${C.signalSoft};border-radius:12px;">
              <tr><td style="padding:18px 20px 6px 20px;font-family:${FONT};font-size:11px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:${C.signal};">
-               &#9200;&nbsp; Key deadlines
+               Deadlines
              </td></tr>
              ${upcoming
                .map(
@@ -216,7 +214,7 @@ export class BriefingEmailBuilder {
     </tr></table>`;
   }
 
-  /** One publication. */
+
   private card(item: MonitorItem, reg: RegulatorConfig, primary: string, last: boolean, showDeadlines: boolean): string {
     const ai = item.ai ?? { summary: '', learning_points: [], call_to_action: [] };
     const unread = !!ai.no_content;
@@ -232,8 +230,12 @@ export class BriefingEmailBuilder {
       ? `&nbsp;&nbsp;<span style="display:inline-block;background:${C.muted};border:1px solid ${C.line};border-radius:999px;padding:2px 9px;font-size:10px;letter-spacing:0.8px;color:${C.ink3};">NOT ANALYSED</span>`
       : '';
 
-    const section = (label: string, color: string, inner: string) =>
-      `<p style="margin:18px 0 8px 0;font-family:${FONT};font-size:11px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:${color};">${label}</p>${inner}`;
+    // Each part of the briefing carries a coloured label tag: Summary, Deadlines, Key points, Action required.
+    const label = (text: string, color: string, bg: string, top = 20) =>
+      `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:${top}px 0 10px 0;"><tr>` +
+      `<td style="background:${bg};border-radius:6px;padding:4px 10px;font-family:${FONT};font-size:11px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:${color};">${text}</td>` +
+      `</tr></table>`;
+    const section = (text: string, color: string, bg: string, inner: string) => label(text, color, bg) + inner;
 
     const bullets = (ai.learning_points ?? [])
       .map(
@@ -243,7 +245,7 @@ export class BriefingEmailBuilder {
       .join('');
     const actions = (ai.call_to_action ?? [])
       .map(
-        (t, i) => `<tr><td valign="top" width="30" style="width:30px;padding:2px 0 0 0;"><div style="width:22px;height:22px;border-radius:11px;background:${C.signalSoft};color:${C.signal};font-family:${FONT};font-size:12px;font-weight:700;line-height:22px;text-align:center;">${i + 1}</div></td>
+        (t, i) => `<tr><td valign="top" width="30" style="width:30px;padding:2px 0 0 0;"><div style="width:22px;height:22px;border-radius:11px;background:#fdecea;color:#b42318;font-family:${FONT};font-size:12px;font-weight:700;line-height:22px;text-align:center;">${i + 1}</div></td>
           <td style="padding:2px 0 8px 0;font-family:${FONT};font-size:14px;line-height:1.6;color:${C.ink2};">${escapeHtml(t)}</td></tr>`,
       )
       .join('');
@@ -251,12 +253,13 @@ export class BriefingEmailBuilder {
 
     const body = unread
       ? `<p style="margin:12px 0 0 0;font-family:${FONT};font-size:14px;line-height:1.6;color:${C.ink3};">${escapeHtml(ai.summary ?? '')}</p>`
-      : `<p style="margin:12px 0 0 0;font-family:${FONT};font-size:15px;line-height:1.65;color:${C.ink};">${escapeHtml(ai.summary ?? '')}</p>` +
+      : label('Summary', primary, C.brandSoft, 16) +
+        `<p style="margin:0;font-family:${FONT};font-size:15px;line-height:1.65;color:${C.ink};">${escapeHtml(ai.summary ?? '')}</p>` +
         (deadlines.length
-          ? section('Deadlines', C.signal, deadlines.map((d) => `<div style="padding:4px 0;">${this.deadlineRow(d, null)}</div>`).join(''))
+          ? section('Deadlines', C.signal, C.signalSoft, deadlines.map((d) => `<div style="padding:4px 0;">${this.deadlineRow(d, null)}</div>`).join(''))
           : '') +
-        (bullets ? section('What changes', C.ink3, table(bullets)) : '') +
-        (actions ? section('What to do', C.signal, table(actions)) : '');
+        (bullets ? section('Key points', C.ink2, C.muted, table(bullets)) : '') +
+        (actions ? section('Action required', '#b42318', '#fdecea', table(actions)) : '');
 
     return `<tr><td class="px" style="padding:12px 32px ${last ? '24px' : '8px'} 32px;">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;border:1px solid ${C.line};border-radius:14px;">
