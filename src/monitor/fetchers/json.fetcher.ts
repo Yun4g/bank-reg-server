@@ -15,6 +15,13 @@ const str = (v: unknown): string => {
   return String(v);
 };
 
+/** A field by name, or by dotted path into nested objects ("title.rendered" in WordPress). */
+export const field = (rec: Rec, path: string | undefined): unknown => {
+  if (!path) return undefined;
+  if (path in rec || !path.includes('.')) return rec[path];
+  return path.split('.').reduce<unknown>((v, k) => (v && typeof v === 'object' ? (v as Rec)[k] : undefined), rec);
+};
+
 /** "02/12/2026" read as day/month/year or month/day/year; null when it is not a valid date. */
 export const slashDate = (v: unknown, fmt?: 'dmy' | 'mdy'): Date | null => {
   const m = fmt ? /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(v ?? '').trim()) : null;
@@ -104,7 +111,7 @@ export class JsonFetcher {
         );
         title = stripChars(fillTemplate(src.titleTemplate, vals).trim(), ' :');
       } else {
-        title = cleanHtml(str(rec[src.title ?? ''])).trim();
+        title = cleanHtml(str(field(rec, src.title))).trim();
       }
 
       let link: string;
@@ -114,15 +121,16 @@ export class JsonFetcher {
         link = fillTemplate(src.linkTemplate, vals);
         if (src.linkTemplate.includes('{') && link.endsWith('=')) link = '';
       } else {
-        link = str(rec[src.link ?? '']).trim();
+        link = str(field(rec, src.link)).trim();
       }
       if (!title || !link) continue;
       link = urljoin(src.linkBase ?? reg.baseUrl, link);
 
-      const catsRaw = str(rec[src.categories ?? '']);
+      const catsRaw = str(field(rec, src.categories));
       if (excl.length && excl.some((x) => catsRaw.toLowerCase().includes(x))) continue;
 
-      const date = parseAnyDate(rec[src.date ?? '']) ?? slashDate(rec[src.date ?? ''], src.dateFormat);
+      const rawDate = field(rec, src.date);
+      const date = parseAnyDate(rawDate) ?? slashDate(rawDate, src.dateFormat);
       const cats = catsRaw
         .split(/[|>]/)
         .map((c) => c.trim())

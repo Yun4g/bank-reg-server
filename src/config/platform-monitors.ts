@@ -262,4 +262,43 @@ export const PLATFORM_MONITORS: Record<string, RegulatorConfig> = {
     ],
     regulatorRole: 'financial intelligence unit (AML/CFT)',
   },
+
+  'niger-centif': {
+    country: 'Niger',
+    subsidiary: 'Banks in Niger',
+    regulator: 'Cellule Nationale de Traitement des Informations Financières (CENTIF Niger)',
+    shortName: 'CENTIF Niger',
+    baseUrl: 'https://centif.ne',
+    feeds: [],
+    // A WordPress site whose news posts are rare; its decrees, laws, instructions,
+    // FATF notices and reports are published as uploaded PDFs. The WordPress media
+    // API lists those uploads newest first, each with a direct link to the PDF.
+    jsonSources: [
+      {
+        url: 'https://centif.ne/wp-json/wp/v2/media?mime_type=application/pdf&per_page=50&orderby=date&order=desc&_fields=date,source_url,title',
+        title: 'title.rendered',
+        link: 'source_url',
+        date: 'date',
+      },
+    ],
+    language: 'French',
+    stateFile: 'seen_niger_centif.json',
+    flagColors: ['#E05206', '#FFFFFF', '#0DB02B'],
+    silentFirstRun: true,
+    daysLookback: 90,
+    readScanned: true,
+    hardExcludeKeywords: [
+      "appel d'offres", 'avis de recrutement', 'recrutement', 'galerie', 'photo',
+    ],
+    noiseKeywords: [
+      'statistiques', 'tableau recapitulatif', 'tableau récapitulatif', 'symposium', 'atelier', 'visite',
+    ],
+    instrumentKeywords: [
+      'décret', 'decret', { keyword: 'loi', match: 'word' }, 'ordonnance', 'instruction', 'circulaire', 'directive', 'règlement',
+      'reglement', 'décision', 'decision', 'arrêté', 'arrete', 'liste grise', 'gafi', 'giaba',
+      'sanction', { keyword: 'gel', match: 'word' }, 'blanchiment', 'financement du terrorisme', 'lbc', 'seuil', 'assujettis',
+      'epnfd', 'psav', 'obnl', 'déclaration de soupçon', 'declaration de soupcon', 'rapport annuel',
+    ],
+    regulatorRole: 'financial intelligence unit (AML/CFT) of Niger',
+  },
 };
