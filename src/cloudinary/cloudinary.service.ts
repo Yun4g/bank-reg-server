@@ -1,11 +1,7 @@
 import { Injectable, InternalServerErrorException, ServiceUnavailableException } from '@nestjs/common';
 import { UploadApiResponse, v2 as cloudinary } from 'cloudinary';
 
-/**
- * Uploads tenant logos to Cloudinary. Configured from CLOUDINARY_CLOUD_NAME,
- * CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET; without them an upload is a
- * 503 and the rest of the app runs normally.
- */
+
 @Injectable()
 export class CloudinaryService {
   private readonly configured: boolean;

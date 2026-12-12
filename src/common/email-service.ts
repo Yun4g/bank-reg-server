@@ -28,7 +28,6 @@ export class EmailService {
     }
 
 
-    /** Several To/Cc addresses in one message (briefings). The sender name can be the bank's. */
     async sendMessage(msg: {
         to: string[];
         cc?: string[];

@@ -24,7 +24,9 @@ export interface MonitorImportStats {
 export function workflowCron(key: string, dir = path.resolve(process.cwd(), '.github/workflows')): string | null {
   const file = path.join(dir, `${key}_monitor.yml`);
   if (!fs.existsSync(file)) return null;
-  const m = /^\s*-\s*cron:\s*["']([^"']+)["']/m.exec(fs.readFileSync(file, 'utf-8'));
+  // The schedule is still read when commented out: a regulator moved to the database
+  // pipeline has its workflow's schedule disabled, but its run times stay the same.
+  const m = /^\s*(?:#\s*)?-\s*cron:\s*["']([^"']+)["']/m.exec(fs.readFileSync(file, 'utf-8'));
   return m ? m[1].trim() : null;
 }
 
