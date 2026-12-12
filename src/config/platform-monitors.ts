@@ -242,6 +242,18 @@ export const PLATFORM_MONITORS: Record<string, RegulatorConfig> = {
         listingBlockDatePattern: String.raw`<td style="display:none;">\s*<a[^>]*>\s*(\d{1,2}/\d{1,2}/20\d{2})`,
         listingBlockDateFormat: 'mdy',
       },
+      {
+        // Typology reports (e.g. "ML/TF Typologies on Environmental Crimes - June 2026"); no dates in the markup.
+        listingPage: 'https://www.nfiu.gov.ng/Trendstypo',
+        listingBlockPattern: String.raw`<tr\b[^>]*>(.*?)</tr>`,
+        listingBlockTitlePattern: String.raw`<a title="([^"]+)"`,
+      },
+      {
+        // Other documents; same table layout, no dates.
+        listingPage: 'https://www.nfiu.gov.ng/Odocuments',
+        listingBlockPattern: String.raw`<tr\b[^>]*>(.*?)</tr>`,
+        listingBlockTitlePattern: String.raw`<a title="([^"]+)"`,
+      },
     ],
     language: 'English',
     stateFile: 'seen_nigeria_nfiu.json',

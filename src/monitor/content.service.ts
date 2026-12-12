@@ -70,7 +70,7 @@ export class ContentService {
     }
 
     const stripped = page.replace(/<(script|style|nav|header|footer)[^>]*>.*?<\/\1>/gis, ' ');
-    const text = cleanHtml(stripped).slice(0, 6000);
+    const text = cleanHtml(stripped).slice(0, 20000);
     if (text.length > 200) return { text, source: 'page', images: [] };
     return none;
   }
